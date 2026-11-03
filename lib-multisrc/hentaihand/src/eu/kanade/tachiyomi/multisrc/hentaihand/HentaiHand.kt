@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
 import keiyoushi.utils.getPreferencesLazy
@@ -56,7 +57,7 @@ abstract class HentaiHand :
             url.addQueryParameter("languages[${-index - 1}]", it.toString())
         }
         // if (altLangId != null) url.addQueryParameter("languages", altLangId.toString())
-        return parseMangasPage(client.get(url.build()))
+        return parseMangasPage(client.get(url.build(), Fetch.XHR))
     }
 
     // Latest
@@ -70,27 +71,70 @@ abstract class HentaiHand :
         hhLangId.forEachIndexed { index, it ->
             url.addQueryParameter("languages[${-index - 1}]", it.toString())
         }
-        return parseMangasPage(client.get(url.build()))
+        return parseMangasPage(client.get(url.build(), Fetch.XHR))
     }
 
     // Search
 
     // filter query needs to be resolved to an ID
-    // Returns the first matched id, or null if there are no results
+    // Returns the exact match when present, else the first match,
+    // or null if there are no results
     private val filterIdCache = LruCache<String, Int>(100)
+    private val queryIdCache = LruCache<String, Pair<String, Int>>(20)
 
-    private suspend fun lookupFilterId(query: String, uri: String): Int? {
+    private suspend fun lookupFilterId(query: String, uri: String, exactMatchOnly: Boolean = false): Int? {
         val key = "$uri:$query"
-        filterIdCache.get(key)?.let { return it }
-        return client.get("$baseUrl/api/$uri?q=$query")
-            .parseAs<ResponseDto<List<IdDto>>>().data.firstOrNull()?.id
-            ?.also { filterIdCache.put(key, it) }
+        if (!exactMatchOnly) {
+            filterIdCache.get(key)?.let { return it }
+        }
+        val lookupUrl = "$baseUrl/api/$uri".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query)
+            .build()
+        val results = client.get(lookupUrl, Fetch.XHR).parseAs<ResponseDto<List<IdDto>>>().data
+        if (results.isEmpty()) {
+            return null
+        }
+        val exact = results.firstOrNull { it.name.equals(query, ignoreCase = true) }?.id
+        if (exactMatchOnly) {
+            return exact
+        }
+        return (exact ?: results.first().id).also { filterIdCache.put(key, it) }
     }
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val url = "$baseUrl/api/comics".toHttpUrl().newBuilder()
             .addQueryParameter("page", page.toString())
-            .addQueryParameter("q", query)
+
+        val hasLookupState = filters.any { it is LookupFilter && it.state.isNotBlank() }
+
+        // A plain text `q` search without any id filter returns HTTP 500 on some sites,
+        // which breaks tapping a genre tag (the app searches for the tag name as text).
+        // Resolve the query to a tag/artist/character id when possible and search by id instead.
+        val trimmedQuery = query.trim()
+        val cacheKey = trimmedQuery.lowercase()
+        val queryFilter: Pair<String, Int>? = if (trimmedQuery.isNotEmpty() && !hasLookupState) {
+            queryIdCache.get(cacheKey) ?: run {
+                var resolved: Pair<String, Int>? = null
+                for (uri in QUERY_LOOKUP_URIS) {
+                    val id = try {
+                        lookupFilterId(trimmedQuery, uri, exactMatchOnly = true)
+                    } catch (e: Exception) {
+                        null
+                    } ?: continue
+                    resolved = uri to id
+                    break
+                }
+                resolved?.also { queryIdCache.put(cacheKey, it) }
+            }
+        } else {
+            null
+        }
+
+        if (queryFilter != null) {
+            url.addQueryParameter("${queryFilter.first}[0]", queryFilter.second.toString())
+        } else if (trimmedQuery.isNotEmpty()) {
+            url.addQueryParameter("q", query)
+        }
 
         hhLangId.forEachIndexed { index, it ->
             url.addQueryParameter("languages[${-index - 1}]", it.toString())
@@ -126,7 +170,7 @@ abstract class HentaiHand :
             }
         }
 
-        return parseMangasPage(client.get(url.build()))
+        return parseMangasPage(client.get(url.build(), Fetch.XHR))
     }
 
     // Details
@@ -140,7 +184,7 @@ abstract class HentaiHand :
         val slug = manga.url.removePrefix("/en/comic/")
         if (!this.chapters) {
             // details and the single chapter come from the same endpoint
-            val comic = client.get("$baseUrl/api/comics/$slug").body.string()
+            val comic = client.get("$baseUrl/api/comics/$slug", Fetch.XHR).body.string()
             return SMangaUpdate(
                 comic.parseAs<MangaDetailsResponseDto>().toSMangaDetails(),
                 listOf(comic.parseAs<ChapterResponseDto>().toSChapter()),
@@ -148,15 +192,15 @@ abstract class HentaiHand :
         }
 
         return coroutineScope {
-            val details = async { if (fetchDetails) client.get("$baseUrl/api/comics/$slug").parseAs<MangaDetailsResponseDto>().toSMangaDetails() else manga }
-            val chapterList = async { if (fetchChapters) client.get("$baseUrl/api/comics/$slug/chapters").parseAs<ChapterListResponseDto>().map { it.toSChapter(slug) } else chapters }
+            val details = async { if (fetchDetails) client.get("$baseUrl/api/comics/$slug", Fetch.XHR).parseAs<MangaDetailsResponseDto>().toSMangaDetails() else manga }
+            val chapterList = async { if (fetchChapters) client.get("$baseUrl/api/comics/$slug/chapters", Fetch.XHR).parseAs<ChapterListResponseDto>().map { it.toSChapter(slug) } else chapters }
             SMangaUpdate(details.await(), chapterList.await())
         }
     }
 
     // Pages
 
-    override suspend fun getPageList(chapter: SChapter): List<Page> = client.get("$baseUrl/api/comics/${chapter.url}/images").parseAs<PageListResponseDto>().toPageList()
+    override suspend fun getPageList(chapter: SChapter): List<Page> = client.get("$baseUrl/api/comics/${chapter.url}/images", Fetch.XHR).parseAs<PageListResponseDto>().toPageList()
 
     // Authorization
 
@@ -180,7 +224,7 @@ abstract class HentaiHand :
 
     private fun login(chain: Interceptor.Chain, username: String, password: String): String {
         val body = LoginRequestDto(username, password, rememberMe = true).toJsonRequestBody()
-        val response = chain.proceed(POST("$baseUrl/api/login", headers, body))
+        val response = chain.proceed(POST("$baseUrl/api/login", headers.newBuilder().set("Origin", baseUrl).build(), body))
         if (response.code == 401) {
             throw IOException("Failed to login, check if username and password are correct")
         }
@@ -292,6 +336,11 @@ abstract class HentaiHand :
     )
 
     companion object {
+        private val QUERY_LOOKUP_URIS = listOf(
+            "tags",
+            "artists",
+            "characters",
+        )
         private const val USERNAME_TITLE = "Username"
         private const val USERNAME_DEFAULT = ""
         private const val PASSWORD_TITLE = "Password"

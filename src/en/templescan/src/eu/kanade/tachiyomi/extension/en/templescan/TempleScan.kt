@@ -10,43 +10,52 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
+import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
+import keiyoushi.utils.getTurnstileToken
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.stringOrNull
+import keiyoushi.utils.textOrNull
+import keiyoushi.utils.toJsonRequestBody
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import okhttp3.Headers
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.CacheControl
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.jsoup.nodes.Document
+import java.io.IOException
 
 @Source
 abstract class TempleScan :
     KeiSource(),
     ConfigurableSource {
 
-    private val preferences by getPreferencesLazy()
+    private val preferences by getPreferencesLazy {
+        edit().remove("pref_rsc_keys").remove("pref_rsc_key_table").apply()
+    }
 
     override fun OkHttpClient.Builder.configureClient() = apply {
         rateLimit(1)
     }
 
-    override fun Headers.Builder.configureHeaders() = apply {
-        // Cloudflare rejects the app's default User-Agent (both for pages and for the image CDN),
-        // so a full browser fingerprint is required.
-        set("User-Agent", USER_AGENT)
-        set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-        set("Accept-Language", "en-US,en;q=0.9")
-        set("Sec-Fetch-Dest", "document")
-        set("Sec-Fetch-Mode", "navigate")
-        set("Sec-Fetch-Site", "none")
-        set("Upgrade-Insecure-Requests", "1")
-    }
+    private val challengeMutex = Mutex()
+
+    private var challengePassedAt = 0L
+
+    private var challengeFailedAt = 0L
 
     override suspend fun getPopularManga(page: Int) = getSearchMangaList(page, "", OrderFilter.POPULAR)
 
@@ -63,20 +72,22 @@ abstract class TempleScan :
 
             val queryFilter = query.isBlank() ||
                 series.title.contains(query, ignoreCase = true) ||
-                series.alternativeNames?.contains(query, ignoreCase = true) == true
+                series.fields.alternativeNames?.contains(query, ignoreCase = true) == true
 
-            val statusFilter = status == null || series.status == status
+            val statusFilter = status == null || series.fields.status == status
 
             queryFilter && statusFilter
         }.let {
-            val order = filters.firstInstanceOrNull<OrderFilter>()?.selected
+            val order = filters.firstInstanceOrNull<OrderFilter>()
 
-            when (order) {
+            val sorted = when (order?.selected) {
                 "updated" -> it.sortedByDescending { series -> series.updated }
                 "created" -> it.sortedByDescending { series -> series.created }
-                "views" -> it.sortedByDescending { series -> series.views }
+                "views" -> it.sortedByDescending { series -> series.fields.views }
+                "title" -> it.sortedByDescending { series -> series.title.trim().lowercase() }
                 else -> it
             }
+            if (order?.ascending == true) sorted.reversed() else sorted
         }
 
         return MangasPage(
@@ -92,22 +103,13 @@ abstract class TempleScan :
             return null
         }
 
-        val mangaUrl = "/comic/${url.pathSegments[1]}"
+        val slug = url.pathSegments.getOrNull(1) ?: return null
         val manga = SManga.create().apply {
-            this.url = mangaUrl
+            this.url = "/comic/$slug"
         }
 
-        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false)
-            .manga
-            .apply {
-                initialized = true
-                this.url = mangaUrl
-            }
+        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga
     }
-
-    // =========================== Manga Updates ============================
-
-    override fun getMangaUrl(manga: SManga): String = baseUrl + manga.url
 
     override suspend fun fetchMangaUpdate(
         manga: SManga,
@@ -116,72 +118,77 @@ abstract class TempleScan :
         fetchChapters: Boolean,
     ): SMangaUpdate {
         val slug = manga.url.substringAfterLast('/')
-        val document = client.get("$baseUrl/comic/$slug").asJsoup()
+        val document = fetchDocument(getMangaUrl(manga))
+        val details = if (fetchDetails) parseDetails(document, slug) else manga
+        return SMangaUpdate(details, parseChapters(document, slug))
+    }
 
+    private suspend fun parseDetails(document: Document, slug: String): SManga {
         val series = document.jsonLd<ComicSeriesLd> { it.isSeries }
-        val seriesData = document.mappedPayload(SERIES_FIELDS)?.parseAs<SeriesData>()
-        // The status only lives in the browse catalog; the detail page renders it without a stable hook.
+        // The status and type only live in the browse catalog.
         val catalogEntry = fetchCatalog().firstOrNull { it.slug == slug }
 
         val genres = series?.genre.orEmpty()
-        val adult = genres.any { it.equals("+18", ignoreCase = true) }
+        val badge = catalogEntry?.fields?.badge
+        val adult = genres.any { it.equals("+18", ignoreCase = true) } || badge?.contains("+18") == true
 
-        val manga = SManga.create().apply {
+        return SManga.create().apply {
             url = "/comic/$slug"
-            title = series?.name ?: catalogEntry?.title ?: slug
-            thumbnail_url = series?.image ?: catalogEntry?.thumbnail
-            author = series?.author?.name
-            status = when (catalogEntry?.status?.lowercase()) {
-                "ongoing" -> SManga.ONGOING
-                "hiatus" -> SManga.ON_HIATUS
-                "completed" -> SManga.COMPLETED
-                "canceled", "dropped" -> SManga.CANCELLED
-                else -> SManga.UNKNOWN
-            }
+            title = series?.name ?: catalogEntry!!.title
+            thumbnail_url = series?.image ?: catalogEntry?.fields?.thumbnail
+            author = document.info("Author") ?: series?.author?.name
+            status = parseStatus(catalogEntry?.fields?.status)
             genre = buildList {
-                catalogEntry?.badge?.let { add(it) }
+                badge?.withoutRating()?.let { add(it) }
                 if (adult) add("Adult")
                 addAll(genres.filterNot { it.equals("+18", ignoreCase = true) })
-            }.joinToString()
+            }.joinToString().ifEmpty { null }
             description = buildString {
                 append(document.synopsis() ?: series?.description.orEmpty())
-                series?.alternateName?.takeIf { it.isNotBlank() }?.let {
-                    append("\n\nAlternative Name: ").append(it)
+                val info = listOfNotNull(
+                    document.info("Studio")?.let { "Studio $it" },
+                    document.info("Released")?.let { "Released $it" },
+                )
+                if (info.isNotEmpty()) append("\n\n").append(info.joinToString(" · "))
+                // Commas also appear inside names; only `|` always separates them
+                val altNames = (series?.alternateName ?: document.info("Also known as"))
+                    ?.split('|')?.map(String::trim)?.filter(String::isNotEmpty)?.distinct().orEmpty()
+                if (altNames.isNotEmpty()) {
+                    append("\n\n**Alternative names:**")
+                    altNames.forEach { append("\n- ").append(it) }
                 }
-            }
+            }.trim().ifEmpty { null }
         }
+    }
 
+    private fun parseChapters(document: Document, slug: String): List<SChapter> {
         val hideLocked = preferences.getBoolean(PREF_HIDE_LOCKED_CHAPTERS, true)
-        val chapterList = seriesData?.chapters.orEmpty()
-            .filter { !hideLocked || it.price <= 0 }
+        val seriesPage = document.extractNextJs<SeriesPage> { it is JsonObject && "seriesData" in it }!!
+        return seriesPage.chapters
+            .filter { !hideLocked || !it.premium }
             .map { chapter ->
                 SChapter.create().apply {
                     url = "/comic/$slug/${chapter.slug}"
                     name = buildString {
-                        if (chapter.price > 0) append("\uD83D\uDD12 ")
+                        if (chapter.premium) append(LOCK)
                         append(chapter.name)
                         if (!chapter.title.isNullOrBlank()) {
                             append(": ", chapter.title)
                         }
                     }
-                    date_upload = chapter.created
+                    date_upload = chapter.createdAt
                 }
             }
-
-        return SMangaUpdate(manga, chapterList)
     }
 
-    // =============================== Pages ================================
-
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val data = client.get(baseUrl + chapter.url).asJsoup().mappedPayload(listOf("images"))?.parseAs<PagesList>()
-            ?: return emptyList()
-        return data.images.mapIndexed { idx, url ->
+        val images = fetchDocument(getChapterUrl(chapter)).extractNextJs<List<String>> { element ->
+            element is JsonArray && (element.firstOrNull() as? JsonPrimitive)?.stringOrNull?.contains("/uploads/") == true
+        }
+        return images.orEmpty().mapIndexed { idx, url ->
             Page(idx, imageUrl = url)
         }
     }
-
-    // ============================ Preferences =============================
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         SwitchPreferenceCompat(screen.context).apply {
@@ -192,49 +199,49 @@ abstract class TempleScan :
         }.also(screen::addPreference)
     }
 
-    // ============================= Utilities ==============================
+    // The site's WAF blocks the default `Cache-Control: max-age=600`
+    private suspend fun getPage(url: String) = client.get(url, Fetch.DOCUMENT, cacheControl = CacheControl.Builder().build()).asJsoup()
 
-    private suspend fun fetchCatalog(): List<BrowseSeries> = client.get("$baseUrl/comics")
-        .asJsoup()
-        .mappedPayload(CATALOG_FIELDS, isList = true)
-        ?.parseAs<List<BrowseSeries>>()
-        .orEmpty()
+    private suspend fun fetchDocument(url: String): Document {
+        val startedAt = System.currentTimeMillis()
+        val document = getPage(url)
+        if (!document.isChallenge) return document
 
-    /**
-     * Reads the RSC payload node holding [fields] and decodes it with the site's current field keys.
-     *
-     * The keys are derived from a cached salt or [RscKeys.DEFAULT_SALT]. If neither matches this
-     * payload the site has rotated its salt, so it is re-read from the client bundle and the
-     * payload is decoded once more.
-     */
-    private suspend fun Document.mappedPayload(fields: List<String>, isList: Boolean = false): JsonElement? {
-        val keys = rscKeys()
-        extractNextJs<JsonElement>(RscKeys.payloadPredicate(fields, keys, isList))
-            ?.let { return RscKeys.remap(it, keys) }
-
-        val refreshed = refreshRscKeys(this)
-        return extractNextJs<JsonElement>(RscKeys.payloadPredicate(fields, refreshed, isList))
-            ?.let { RscKeys.remap(it, refreshed) }
+        passChallenge(document, startedAt)
+        return getPage(url).also { if (it.isChallenge) throw IOException(SOLVE_MANUALLY) }
     }
 
-    private fun rscKeys(): Map<String, String> = RscKeys.derive(preferences.getString(PREF_RSC_SALT, null) ?: RscKeys.DEFAULT_SALT)
+    private val Document.isChallenge get() = location().toHttpUrl().encodedPath == "/challenge"
 
-    /** Re-reads the field-key salt from the site's client bundle and caches it for later runs. */
-    private suspend fun refreshRscKeys(document: Document): Map<String, String> {
-        val chunks = document.select("script[src]")
-            .mapNotNull { element -> element.absUrl("src").takeIf { CHUNK_PATH in it } }
-            .distinct()
+    /** Solves the site's Turnstile and posts the token for its `tt-challenge` cookie. */
+    private suspend fun passChallenge(challengePage: Document, startedAt: Long) = challengeMutex.withLock {
+        // Another request may have passed it while this one waited
+        if (challengePassedAt > startedAt) return@withLock
+        // A challenge that just failed to solve would fail again; leave it to the user.
+        if (System.currentTimeMillis() - challengeFailedAt < CHALLENGE_BACKOFF) throw IOException(SOLVE_MANUALLY)
 
-        for (chunk in chunks) {
-            val source = client.get(chunk, ensureSuccess = false).use { it.body.string() }
-            val salt = RscKeys.findSalt(source) ?: continue
-
-            preferences.edit().putString(PREF_RSC_SALT, salt).apply()
-            return RscKeys.derive(salt)
+        try {
+            val chunk = challengePage.selectFirst("script[src*=/app/challenge/page-]")!!.absUrl("src")
+            val siteKey = TURNSTILE_KEY.find(client.get(chunk, Fetch.SCRIPT).body.string())!!.value
+            val token = getTurnstileToken("$baseUrl/challenge", siteKey)
+            client.post("$baseUrl/api/turnstile/verify", Fetch.XHR.from("/challenge"), TurnstileToken(token).toJsonRequestBody()).close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            challengeFailedAt = System.currentTimeMillis()
+            throw IOException(SOLVE_MANUALLY, e)
         }
-
-        error("Could not determine the site's RSC field-key salt")
+        challengePassedAt = System.currentTimeMillis()
     }
+
+    private suspend fun fetchCatalog(): List<BrowseSeries> = fetchDocument("$baseUrl/comics")
+        .extractNextJs<List<JsonObject>> { element ->
+            element is JsonArray && (element.firstOrNull() as? JsonObject)?.containsKey("total_views") == true
+        }!!
+        .map(::BrowseSeries)
+
+    private fun Document.info(label: String) = select("dl dt").firstOrNull { it.text() == label }
+        ?.nextElementSibling()?.textOrNull()
 
     private inline fun <reified T> Document.jsonLd(predicate: (T) -> Boolean): T? = select("script[type=application/ld+json]")
         .mapNotNull { runCatching { it.data().parseAs<T>() }.getOrNull() }
@@ -246,18 +253,10 @@ abstract class TempleScan :
     }?.takeIf { it.isNotBlank() }
 
     companion object {
-        private const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
-
-        private const val CHUNK_PATH = "/_next/static/chunks/"
-
-        /** Identifies the browse catalog: the two fields every series entry always carries. */
-        private val CATALOG_FIELDS = listOf("title", "series_slug")
-
-        /** Identifies a series' chapter payload. Both are renamed by the site, unlike `seriesData`. */
-        private val SERIES_FIELDS = listOf("series_slug", "Season")
-
         private const val PREF_HIDE_LOCKED_CHAPTERS = "pref_hide_locked_chapters"
-        private const val PREF_RSC_SALT = "pref_rsc_salt"
+        private const val LOCK = "\uD83D\uDD12 "
+        private const val SOLVE_MANUALLY = "Open in WebView to pass the site's verification"
+        private const val CHALLENGE_BACKOFF = 5 * 60 * 1000L
+        private val TURNSTILE_KEY = Regex("0x4[A-Za-z0-9_-]{20,}")
     }
 }

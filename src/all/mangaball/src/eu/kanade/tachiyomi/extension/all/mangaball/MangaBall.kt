@@ -12,6 +12,8 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
+import keiyoushi.network.fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
@@ -104,11 +106,17 @@ abstract class MangaBall :
     ): MangasPage {
         val sort = filters.firstInstanceOrNull<SortFilter>()
 
+        // The API only orders by relevance when sort_by is omitted, which "Relevance" maps to.
+        // Keyword-less browse falls back to last-updated so it stays ordered.
+        val effectiveSortBy = sortBy ?: sort?.sortBy ?: if (query.isBlank()) "lastupdate" else null
+
         val url = "$baseUrl/api/v1/title/search-advanced".toHttpUrl().newBuilder().apply {
             addQueryParameter("page", page.toString())
             addQueryParameter("limit", "24")
-            addQueryParameter("sort_by", sortBy ?: sort?.sortBy ?: "lastupdate")
-            addQueryParameter("sort_order", sortOrder ?: sort?.sortOrder ?: "desc")
+            if (effectiveSortBy != null) {
+                addQueryParameter("sort_by", effectiveSortBy)
+                addQueryParameter("sort_order", sortOrder ?: sort?.sortOrder ?: "desc")
+            }
             addQueryParameter("tag_mode", filters.firstInstanceOrNull<TagModeFilter>()?.selected ?: "AND")
             addQueryParameter("adult_mode", if (hideNsfwPreference()) "no_18" else "all")
 
@@ -134,7 +142,7 @@ abstract class MangaBall :
             }
         }.build()
 
-        return client.get(url, headers).parseAs<SearchResponse>().toMangasPage()
+        return client.get(url, headers, Fetch.XHR).parseAs<SearchResponse>().toMangasPage()
     }
 
     override fun getFilterList(data: JsonElement?) = FilterList(
@@ -156,7 +164,7 @@ abstract class MangaBall :
             "title-detail" -> url.pathSegments.getOrNull(1)
             "chapter-detail" -> url.pathSegments.getOrNull(1)
                 ?.let { chapterId ->
-                    client.get("$baseUrl/api/v1/chapter-detail?chapter_id=$chapterId")
+                    client.get("$baseUrl/api/v1/chapter-detail?chapter_id=$chapterId", Fetch.XHR)
                         .parseAs<ChapterDetailResponse>()
                         .data.chapter.titleId
                 }
@@ -172,7 +180,7 @@ abstract class MangaBall :
         return "$baseUrl/title-detail/$id"
     }
 
-    private suspend fun getMangaDetails(idOrSlug: String): SManga = client.get("$baseUrl/api/v1/title/detail/$idOrSlug")
+    private suspend fun getMangaDetails(idOrSlug: String): SManga = client.get("$baseUrl/api/v1/title/detail/$idOrSlug", Fetch.XHR)
         .parseAs<TitleResponse>()
         .data
         .toSManga()
@@ -187,7 +195,7 @@ abstract class MangaBall :
 
         return if (fetchChapters && titleId != null) {
             coroutineScope {
-                val mangaDeferred = async { if (fetchDetails) getMangaDetails(manga.url) else manga }
+                val mangaDeferred = async { if (fetchDetails) getMangaDetails(titleId) else manga }
                 val chaptersDeferred = async { getChapterList(titleId) }
 
                 SMangaUpdate(mangaDeferred.await(), chaptersDeferred.await())
@@ -195,7 +203,7 @@ abstract class MangaBall :
         } else {
             // Entries saved by older versions have no id in memo, so one details fetch is needed to
             // resolve it. Returning that manga persists the id, saving the fetch on later refreshes.
-            val updatedManga = if (titleId == null || fetchDetails) getMangaDetails(manga.url) else manga
+            val updatedManga = if (titleId == null || fetchDetails) getMangaDetails(titleId ?: manga.url) else manga
 
             val updatedChapters = if (fetchChapters) {
                 getChapterList(updatedManga.memo.getString("id"))
@@ -210,7 +218,7 @@ abstract class MangaBall :
     private suspend fun getChapterList(titleId: String): List<SChapter> {
         val body = TitleIdRequest(titleId).toJsonBody()
 
-        val chapters = client.post("$baseUrl/api/v1/chapter/chapter-listing-by-title-id", headers, body)
+        val chapters = client.post("$baseUrl/api/v1/chapter/chapter-listing-by-title-id", headers, Fetch.XHR, body)
             .parseAs<ChapterListResponse>()
             .data
             .mapNotNull { it.toSChapter(siteLang) }
@@ -223,7 +231,7 @@ abstract class MangaBall :
     override fun getChapterUrl(chapter: SChapter): String = "$baseUrl/chapter-detail/${chapter.url}"
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val pages = client.get("$baseUrl/api/v1/chapter-detail?chapter_id=${chapter.url}")
+        val pages = client.get("$baseUrl/api/v1/chapter-detail?chapter_id=${chapter.url}", Fetch.XHR)
             .parseAs<ChapterDetailResponse>()
             .data.chapter.pages
 
@@ -234,7 +242,7 @@ abstract class MangaBall :
 
     private fun updateViews(chapterId: String) {
         val body = ViewRequest(chapterId, "chapter").toJsonBody()
-        val request = POST("$baseUrl/api/v1/views/update", headers, body)
+        val request = POST("$baseUrl/api/v1/views/update", headers, body).newBuilder().fetch(Fetch.XHR).build()
 
         client.newCall(request)
             .enqueue(

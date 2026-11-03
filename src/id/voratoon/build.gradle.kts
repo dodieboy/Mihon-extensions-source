@@ -7,7 +7,7 @@ plugins {
 keiyoushi {
     name = "VoraToon"
     pkgName = "id.komikcast"
-    versionCode = 85
+    versionCode = 89
     contentWarning = ContentWarning.SAFE
     libVersion = "1.6"
 
@@ -17,7 +17,9 @@ keiyoushi {
 
     source {
         lang = "id"
-        baseUrl = "https://v4.voratoon.com"
+        baseUrl {
+            custom("https://voratoon.co")
+        }
         id = 972717448578983812L
     }
 }
