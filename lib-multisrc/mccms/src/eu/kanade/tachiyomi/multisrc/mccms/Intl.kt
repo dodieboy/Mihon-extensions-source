@@ -63,6 +63,18 @@ object Intl {
             else -> "Genre (ignored for text search)"
         }
 
+    val regionWeb
+        get() = when (lang) {
+            "zh" -> "地区"
+            else -> "Region"
+        }
+
+    val regionApi
+        get() = when (lang) {
+            "zh" -> "地区(搜索文本时无效)"
+            else -> "Region (ignored for text search)"
+        }
+
     val categoryWeb
         get() = when (lang) {
             "zh" -> "分类筛选（搜索时无效）"
