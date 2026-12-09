@@ -31,4 +31,5 @@ keiyoushi {
 
 dependencies {
     implementation(project(":lib:randomua"))
+    implementation(project(":core"))
 }

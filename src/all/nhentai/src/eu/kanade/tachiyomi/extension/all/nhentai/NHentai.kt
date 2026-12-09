@@ -13,13 +13,13 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
-import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
 import keiyoushi.lib.randomua.UserAgentType
 import keiyoushi.lib.randomua.setRandomUserAgent
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
 import kotlinx.serialization.json.Json
@@ -57,7 +57,11 @@ abstract class NHentai :
 
     override fun Headers.Builder.configureHeaders(): Headers.Builder = this
         .setRandomUserAgent(UserAgentType.MOBILE)
-        .add("Authorization", preferences.getString(API_KEY_PREF, "")?.let { "Key $it" } ?: "")
+        .apply {
+            preferences.getString(API_KEY_PREF, "")?.takeIf { it.isNotBlank() }?.let {
+                add("Authorization", "Key $it")
+            }
+        }
 
     private var displayFullTitle: Boolean = when (preferences.getString(TITLE_PREF, "full")) {
         "full" -> true
