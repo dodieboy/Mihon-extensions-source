@@ -1,14 +1,15 @@
 package eu.kanade.tachiyomi.extension.en.irovedout
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.tryParseDate
 import java.time.format.DateTimeFormatter
@@ -29,7 +30,7 @@ abstract class IRovedOut : KeiSource() {
     """.trimIndent()
     private val titleRegex = Regex("Book (\\d+): (.+)")
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -37,22 +38,22 @@ abstract class IRovedOut : KeiSource() {
     ): SMangaUpdate {
         if (!fetchChapters) return SMangaUpdate(manga, chapters)
 
-        val mainPage = client.get(baseUrl).asJsoup()
+        val mainPage = client.get(baseUrl, Fetch.DOCUMENT).asJsoup()
         val books = mainPage.select("#menu-menu > li > a[href^=$archiveUrl]")
 
         var chapterCounter = 1F
         val chaptersByBook = books.mapIndexed { bookIndex, book ->
             val bookNumber = bookIndex + 1
             val bookUrl = book.attr("href")
-            val bookPage = client.get(bookUrl).asJsoup()
+            val bookPage = client.get(bookUrl, Fetch.DOCUMENT).asJsoup()
             val chapterWraps = bookPage.select(".comic-archive-chapter-wrap")
             chapterWraps.map {
                 val chapterWrap = it.selectFirst(".comic-archive-chapter-wrap")!!
                 SChapter.create().apply {
                     name = "Book $bookNumber: ${chapterWrap.selectFirst(".comic-archive-chapter")!!.text()}"
                     url = chapterWrap.selectFirst(".comic-archive-title > a")!!.attr("href")
-                    date_upload = dateFormat.tryParseDate(chapterWrap.select(".comic-archive-date").last()!!.text())
-                    chapter_number = chapterCounter++
+                    dateUpload = dateFormat.tryParseDate(chapterWrap.select(".comic-archive-date").last()!!.text())
+                    chapterNumber = chapterCounter++
                 }
             }
         }
@@ -60,17 +61,17 @@ abstract class IRovedOut : KeiSource() {
     }
 
     override suspend fun getImageUrl(page: Page): String {
-        val comicPage = client.get(page.url).asJsoup()
+        val comicPage = client.get(page.url, Fetch.DOCUMENT).asJsoup()
         return comicPage.selectFirst("#comic img")!!.attr("src")
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = throw UnsupportedOperationException()
+    override suspend fun getLatestMangaList(page: Int): MangasPage = throw UnsupportedOperationException()
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val match = titleRegex.matchEntire(chapter.name) ?: return listOf()
         val bookNumber = match.groups[1]!!.value.toInt()
         val title = match.groups[2]!!.value
-        val bookPage = client.get(archiveUrl + if (bookNumber != 1) "-book-$bookNumber" else "").asJsoup()
+        val bookPage = client.get(archiveUrl + if (bookNumber != 1) "-book-$bookNumber" else "", Fetch.DOCUMENT).asJsoup()
         val chapterWrap = bookPage.select(".comic-archive-chapter-wrap").find { it.selectFirst(".comic-archive-chapter")!!.text() == title }
         val pageUrls = chapterWrap?.select(".comic-archive-list-wrap .comic-archive-title > a")?.map { it.attr("href") } ?: return listOf()
         return pageUrls.mapIndexed { pageIndex, pageUrl ->
@@ -78,16 +79,16 @@ abstract class IRovedOut : KeiSource() {
         }
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val manga = SManga.create().apply {
             url = ""
-            thumbnail_url = thumbnailUrl
+            thumbnailUrl = thumbnailUrl
             title = seriesTitle
             author = authorName
             artist = authorName
             description = seriesDescription
             genre = seriesGenre
-            status = SManga.ONGOING
+            status = SManga.Status.ONGOING
             initialized = true
         }
         return MangasPage(listOf(manga), false)

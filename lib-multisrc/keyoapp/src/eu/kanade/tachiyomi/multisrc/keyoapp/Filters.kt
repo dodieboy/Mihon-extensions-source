@@ -5,7 +5,7 @@ import okhttp3.HttpUrl
 
 class Selection(name: String, val value: String) : Filter.CheckBox(name)
 
-abstract class MultiSelectFilter(
+open class MultiSelectFilter(
     name: String,
     private val param: String,
     vals: Map<String, String>,
@@ -22,8 +22,6 @@ abstract class MultiSelectFilter(
     }
 }
 
-class Genre(name: String, val id: String = name) : Filter.CheckBox(name)
-
 class GenreFilter(
     genres: Map<String, String>,
 ) : MultiSelectFilter("Genres", "genre", genres)
@@ -35,3 +33,14 @@ class TypeFilter(
 class StatusFilter(
     statuses: Map<String, String>,
 ) : MultiSelectFilter("Status", "status", statuses)
+
+class SelectFilter(
+    name: String,
+    private val param: String,
+    private val options: List<Pair<String, String>>,
+) : Filter.Select<String>(name, options.map { it.first }.toTypedArray()) {
+
+    fun addToUri(builder: HttpUrl.Builder) {
+        if (state != 0) builder.addQueryParameter(param, options[state].second)
+    }
+}

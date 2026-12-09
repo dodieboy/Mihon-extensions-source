@@ -4,14 +4,15 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.booleanOrNull
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
@@ -33,7 +34,6 @@ import okhttp3.OkHttpClient
 abstract class Inkr :
     KeiSource(),
     ConfigurableSource {
-
     private val preferences by getPreferencesLazy()
 
     private val queryApiUrl = "https://icq-api.inkr.com/v1"
@@ -73,9 +73,9 @@ abstract class Inkr :
         chain.proceed(request)
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage = browseManga(page, "", FilterList(), SortMode.Popular)
+    override suspend fun getPopularMangaList(page: Int): MangasPage = browseManga(page, "", FilterList(), SortMode.Popular)
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = browseManga(page, "", FilterList(), SortMode.Latest)
+    override suspend fun getLatestMangaList(page: Int): MangasPage = browseManga(page, "", FilterList(), SortMode.Latest)
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val trimmed = query.trim()
@@ -168,13 +168,14 @@ abstract class Inkr :
 
     private fun genreIdForName(name: String): String? = GENRES.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
 
-    private suspend fun filterTitleOids(request: FilteredRequest): List<String> = client.post("$queryApiUrl/title/filtered", apiHeaders, request.toJsonRequestBody())
+    private suspend fun filterTitleOids(request: FilteredRequest): List<String> = client.post("$queryApiUrl/title/filtered", apiHeaders, Fetch.XHR, request.toJsonRequestBody())
         .parseAs<FilteredResponse>()
         .data
 
     private suspend fun searchTitleOids(query: String): List<String> = client.post(
         "$queryApiUrl/title/search",
         apiHeaders,
+        Fetch.XHR,
         SearchRequest(query).toJsonRequestBody(),
     ).parseAs<SearchResponse>().data.title
 
@@ -209,7 +210,7 @@ abstract class Inkr :
         }
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -268,7 +269,7 @@ abstract class Inkr :
                     showPaidMarker = showPaid,
                     isSubscriber = isSubscriber,
                 )
-            }.sortedByDescending { it.chapter_number }
+            }.sortedByDescending { it.chapterNumber }
         }
 
         SMangaUpdate(detailsDeferred.await(), chaptersDeferred.await())
@@ -396,7 +397,7 @@ abstract class Inkr :
             ),
         ).toJsonRequestBody()
 
-        return client.post("$contentApiUrl/content_json/batch", apiHeaders, body)
+        return client.post("$contentApiUrl/content_json/batch", apiHeaders, Fetch.XHR, body)
             .parseAs<ContentMapResponse>()
             .data
     }

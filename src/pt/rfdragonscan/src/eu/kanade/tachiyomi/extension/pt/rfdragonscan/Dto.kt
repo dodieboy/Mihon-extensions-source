@@ -1,14 +1,14 @@
 package eu.kanade.tachiyomi.extension.pt.rfdragonscan
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import java.text.SimpleDateFormat
+import kotlin.time.Instant
 
 @Serializable
 class ProjectsPageDto(
@@ -26,7 +26,7 @@ class ProjectDto(
     fun toSManga() = SManga.create().apply {
         url = "/$id/$link"
         this.title = this@ProjectDto.title
-        thumbnail_url = coverImage
+        thumbnailUrl = coverImage
     }
 }
 
@@ -48,11 +48,11 @@ class MangaDetailsDto(
     fun toSManga() = SManga.create().apply {
         title = this@MangaDetailsDto.title ?: ""
         description = synopsis
-        thumbnail_url = coverImage
+        thumbnailUrl = coverImage
         status = when (this@MangaDetailsDto.status) {
-            "ACTIVE", "UP_TO_DATE" -> SManga.ONGOING
-            "FINISHED" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "ACTIVE", "UP_TO_DATE" -> SManga.Status.ONGOING
+            "FINISHED" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
         author = authors?.joinToString { it.name ?: "" }?.takeIf { it.isNotBlank() }
         artist = artists?.joinToString { it.name ?: "" }?.takeIf { it.isNotBlank() }
@@ -80,11 +80,11 @@ class ChapterDataDto(
     val isUpcoming: Boolean? = null,
     val hasRestriction: Boolean? = null,
 ) {
-    fun toSChapter(mangaId: String, mangaSlug: String, dateFormat: SimpleDateFormat) = SChapter.create().apply {
+    fun toSChapter(mangaId: String, mangaSlug: String) = SChapter.create().apply {
         val formatTitle = this@ChapterDataDto.title?.contentOrNull?.removeSuffix(".0") ?: ""
         url = "/$mangaId/$mangaSlug/capitulo/$formatTitle"
         name = "Capítulo $formatTitle"
-        date_upload = createdAt?.let { dateFormat.tryParse(it) } ?: 0L
+        dateUpload = Instant.tryParse(createdAt)
     }
 }
 

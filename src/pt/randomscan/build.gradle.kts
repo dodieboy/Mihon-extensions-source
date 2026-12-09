@@ -6,19 +6,20 @@ plugins {
 
 keiyoushi {
     name = "Lura Toon"
-    versionCode = 59
-    contentWarning = ContentWarning.SAFE
-    libVersion = "1.4"
+    versionCode = 4
+    contentWarning = ContentWarning.MIXED
 
     source {
         lang = "pt-BR"
         baseUrl = "https://luratoons.net"
         versionId = 2
     }
+
+    deeplink {
+        path("/..*")
+    }
 }
 
 dependencies {
-
-    implementation(project(":lib:randomua"))
-    implementation(project(":lib:zipinterceptor"))
+    implementation(project(":lib:imagedecoder"))
 }

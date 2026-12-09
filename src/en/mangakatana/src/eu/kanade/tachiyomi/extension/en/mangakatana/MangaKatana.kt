@@ -6,14 +6,15 @@ import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstance
 import keiyoushi.utils.getPreferencesLazy
@@ -55,13 +56,13 @@ abstract class MangaKatana :
 
     // Latest
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
-        val document = client.get("$baseUrl/page/$page").asJsoup()
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
+        val document = client.get("$baseUrl/page/$page", Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("div#book_list > div.item").map { element ->
             SManga.create().apply {
                 setUrlWithoutDomain(element.selectFirst("div.text > h3 > a")!!.absUrl("href"))
                 title = element.selectFirst("div.text > h3 > a")!!.ownText()
-                thumbnail_url = element.selectFirst("img")!!.absUrl("src")
+                thumbnailUrl = element.selectFirst("img")!!.absUrl("src")
             }
         }
         val hasNextPage = document.selectFirst("a.next.page-numbers") != null
@@ -70,13 +71,13 @@ abstract class MangaKatana :
 
     // Popular (is actually alphabetical)
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
-        val document = client.get("$baseUrl/manga/page/$page").asJsoup()
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
+        val document = client.get("$baseUrl/manga/page/$page", Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("div#book_list > div.item").map { element ->
             SManga.create().apply {
                 setUrlWithoutDomain(element.selectFirst("div.text > h3 > a")!!.absUrl("href"))
                 title = element.selectFirst("div.text > h3 > a")!!.ownText()
-                thumbnail_url = element.selectFirst("img")!!.absUrl("src")
+                thumbnailUrl = element.selectFirst("img")!!.absUrl("src")
             }
         }
         val hasNextPage = document.selectFirst("a.next.page-numbers") != null
@@ -136,12 +137,12 @@ abstract class MangaKatana :
                 .build()
         }
 
-        val response = client.get(url)
+        val response = client.get(url, Fetch.DOCUMENT)
         val pathSegments = response.request.url.pathSegments
         val document = response.asJsoup()
         return if (pathSegments[0] == "manga" && pathSegments[1] != "page") {
             val manga = SManga.create().apply {
-                thumbnail_url = parseThumbnail(document)
+                thumbnailUrl = parseThumbnail(document)
                 title = document.selectFirst("h1.heading")!!.text()
             }
             manga.setUrlWithoutDomain(response.request.url.toString())
@@ -151,7 +152,7 @@ abstract class MangaKatana :
                 SManga.create().apply {
                     setUrlWithoutDomain(element.selectFirst("div.text > h3 > a")!!.absUrl("href"))
                     title = element.selectFirst("div.text > h3 > a")!!.ownText()
-                    thumbnail_url = element.selectFirst("img")!!.absUrl("src")
+                    thumbnailUrl = element.selectFirst("img")!!.absUrl("src")
                 }
             }
             val hasNextPage = document.selectFirst("a.next.page-numbers") != null
@@ -161,13 +162,13 @@ abstract class MangaKatana :
 
     // Details
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(getMangaUrl(manga)).asJsoup()
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
         return SMangaUpdate(mangaDetailsFromDocument(document), chapterListFromDocument(document))
     }
 
@@ -178,16 +179,16 @@ abstract class MangaKatana :
             (document.select(".alt_name").text().takeIf { it.isNotEmpty() }?.let { "\n\nAlt name(s): $it" } ?: "")
         status = parseStatus(document.selectFirst(".value.status")?.text())
         genre = document.select(".genres > a").joinToString { it.text() }
-        thumbnail_url = parseThumbnail(document)
+        thumbnailUrl = parseThumbnail(document)
     }
 
     private fun parseThumbnail(document: Document) = document.selectFirst("div.media div.cover img")?.attr("abs:src")
 
     private fun parseStatus(status: String?) = when {
-        status == null -> SManga.UNKNOWN
-        status.contains("Ongoing") -> SManga.ONGOING
-        status.contains("Completed") -> SManga.COMPLETED
-        else -> SManga.UNKNOWN
+        status == null -> SManga.Status.UNKNOWN
+        status.contains("Ongoing") -> SManga.Status.ONGOING
+        status.contains("Completed") -> SManga.Status.COMPLETED
+        else -> SManga.Status.UNKNOWN
     }
 
     // Chapters
@@ -196,7 +197,7 @@ abstract class MangaKatana :
         SChapter.create().apply {
             setUrlWithoutDomain(element.selectFirst("a")!!.absUrl("href"))
             name = element.selectFirst("a")!!.text()
-            date_upload = dateFormat.tryParseDate(element.selectFirst(".update_time")?.text())
+            dateUpload = dateFormat.tryParseDate(element.selectFirst(".update_time")?.text())
         }
     }
 
@@ -205,7 +206,7 @@ abstract class MangaKatana :
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.pathSegments.firstOrNull() != "manga" || url.pathSegments.size < 2) return null
         val mangaUrl = "$baseUrl/manga/${url.pathSegments[1]}"
-        val document = client.get(mangaUrl).asJsoup()
+        val document = client.get(mangaUrl, Fetch.DOCUMENT).asJsoup()
         return mangaDetailsFromDocument(document).apply {
             setUrlWithoutDomain(mangaUrl)
         }
@@ -215,7 +216,7 @@ abstract class MangaKatana :
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val serverSuffix = preferences.getString(serverPreference, "")?.takeIf { it.isNotBlank() }?.let { "?sv=$it" } ?: ""
-        val document = client.get(getChapterUrl(chapter) + serverSuffix).asJsoup()
+        val document = client.get(getChapterUrl(chapter) + serverSuffix, Fetch.DOCUMENT).asJsoup()
         val imageScript = document.select("script:containsData(data-src)").firstOrNull()?.data()
             ?: return emptyList()
         val imageArrayName = imageArrayNameRegex.find(imageScript)?.groupValues?.get(1)

@@ -6,13 +6,9 @@ plugins {
 
 keiyoushi {
     name = "MoeTruyen"
-    versionCode = 15
-    contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
-
-    deeplink {
-        path("/manga/.*")
-    }
+    versionCode = 23
+    contentWarning = ContentWarning.MIXED
+    theme = "bfang"
 
     source {
         lang = "vi"

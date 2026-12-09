@@ -6,17 +6,16 @@ plugins {
 
 keiyoushi {
     name = "4KHD"
-    versionCode = 3
+    versionCode = 5
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
     source {
         lang = "all"
         baseUrl = "https://www.4khd.com"
     }
 
     deeplink {
-        host("zgmz.uuss.uk")
         host("4khd.com")
+        host("www.4khd.com")
         path("/content/..*")
     }
 }

@@ -6,13 +6,12 @@ plugins {
 
 keiyoushi {
     name = "Emperor Scan"
-    versionCode = 14
-    contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
-    theme = "madara"
+    theme = "imperiomanhwa"
+    versionCode = 70
+    contentWarning = ContentWarning.MIXED
 
     source {
         lang = "es"
-        baseUrl = "https://imperiomanhua.com"
+        baseUrl = "https://imperiomanhwa.com"
     }
 }

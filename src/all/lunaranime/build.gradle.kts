@@ -6,25 +6,25 @@ plugins {
 
 keiyoushi {
     name = "Lunar Manga"
-    versionCode = 0
+    versionCode = 16
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     val languages = listOf(
-        "all", "en", "ar", "bg", "bn", "da", "de", "es", "es-419",
-        "fa", "fi", "fr", "he", "hi", "id", "it", "ja", "ko",
-        "ms", "nl", "no", "pl", "pt", "pt-BR", "ru", "sv",
-        "th", "tl", "tr", "ur", "vi", "zh",
+        "all",
+        "en",
+        "id",
+        "ja",
     )
+
+    deeplink {
+        host("lunarx.cz")
+        path("/manga/..*")
+    }
 
     languages.forEach { language ->
         source {
-            baseUrl = "https://lunarx.to"
+            baseUrl = "https://lunarx.cz"
             lang = language
         }
     }
-}
-
-dependencies {
-    implementation(project(":lib:cryptoaes"))
 }

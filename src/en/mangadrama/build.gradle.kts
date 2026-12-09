@@ -7,8 +7,7 @@ plugins {
 keiyoushi {
     name = "Manga Drama"
     versionCode = 0
-    contentWarning = ContentWarning.NSFW // or MIXED, please confirm
-    libVersion = "1.6"
+    contentWarning = ContentWarning.NSFW
     theme = "initmanga"
 
     source {

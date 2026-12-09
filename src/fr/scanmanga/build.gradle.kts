@@ -6,12 +6,17 @@ plugins {
 
 keiyoushi {
     name = "Scan-Manga"
-    versionCode = 23
-    contentWarning = ContentWarning.NSFW // or MIXED, please confirm
-    libVersion = "1.4"
+    versionCode = 4
+    contentWarning = ContentWarning.MIXED
 
     source {
         baseUrl = "https://m.scan-manga.com"
         lang = "fr"
+    }
+
+    deeplink {
+        host("m.scan-manga.com")
+        host("www.scan-manga.com")
+        path("/..*/..*\\.html")
     }
 }

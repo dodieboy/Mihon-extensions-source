@@ -6,13 +6,12 @@ plugins {
 
 keiyoushi {
     name = "Komikindo"
-    versionCode = 8
+    versionCode = 11
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
     theme = "mangathemesia"
 
     source {
         lang = "id"
-        baseUrl = "https://komikindo.cam"
+        baseUrl = "https://komikindo.click"
     }
 }

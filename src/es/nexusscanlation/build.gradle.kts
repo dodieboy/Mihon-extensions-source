@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "NexusScanlation"
-    versionCode = 5
+    versionCode = 8
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         lang = "es"
@@ -20,4 +19,8 @@ keiyoushi {
         host("www.nexusscanlation.com")
         path("/series/.*")
     }
+}
+
+dependencies {
+    implementation(project(":lib:ece"))
 }

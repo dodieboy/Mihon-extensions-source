@@ -1,21 +1,20 @@
 package eu.kanade.tachiyomi.extension.zh.ikmmh
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParseDate
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonElement
 import okhttp3.FormBody
 import okhttp3.Headers
@@ -66,8 +65,6 @@ abstract class Ikmmh : KeiSource() {
             }
         }
         .set("Accept-Language", "zh-CN,zh;q=0.9")
-        .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8")
-        .removeAll("Origin")
 
     override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder = this
         .protocols(listOf(Protocol.HTTP_1_1))
@@ -78,24 +75,24 @@ abstract class Ikmmh : KeiSource() {
     protected suspend fun warmupSession() {
         if (sessionCookie == null) {
             runCatching {
-                client.get("$baseUrl/").asJsoup()
+                client.get("$baseUrl/", Fetch.DOCUMENT).asJsoup()
             }
         }
     }
 
     // ---- 热门（与分类浏览共用 booklists） ----
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         warmupSession()
-        val document = client.get("$baseUrl/booklists/9/全部/3/$page.html").asJsoup()
+        val document = client.get("$baseUrl/booklists/9/全部/3/$page.html", Fetch.DOCUMENT).asJsoup()
         return MangasPage(parseListItemMangas(document), document.hasNextPage())
     }
 
     // ---- 最新 ----
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         warmupSession()
-        val document = client.get("$baseUrl/update/$page.html").asJsoup()
+        val document = client.get("$baseUrl/update/$page.html", Fetch.DOCUMENT).asJsoup()
         return MangasPage(parseListItemMangas(document), page < LATEST_MAX_PAGES)
     }
 
@@ -108,7 +105,7 @@ abstract class Ikmmh : KeiSource() {
             val url = "$baseUrl/search".toHttpUrl().newBuilder()
                 .addQueryParameter("searchkey", query)
                 .build()
-            val document = client.get(url).asJsoup()
+            val document = client.get(url, Fetch.DOCUMENT).asJsoup()
             return MangasPage(parseListItemMangas(document), hasNextPage = false)
         }
 
@@ -124,33 +121,32 @@ abstract class Ikmmh : KeiSource() {
             }
         }
 
-        val document = client.get("$baseUrl/booklists/$area/$tag/$status/$page.html").asJsoup()
+        val document = client.get("$baseUrl/booklists/$area/$tag/$status/$page.html", Fetch.DOCUMENT).asJsoup()
         return MangasPage(parseListItemMangas(document), document.hasNextPage())
     }
 
     // ---- 详情与章节（不同端点，按 flags 并发获取） ----
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = coroutineScope {
-        val details = async {
+    ): SMangaUpdate = SMangaUpdate(
+        manga = {
             if (fetchDetails) {
                 warmupSession()
-                client.get(getMangaUrl(manga)).asJsoup().parseDetails(manga)
+                client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup().parseDetails(manga)
             } else {
                 manga
             }
-        }
-        val chapterList = async { if (fetchChapters) fetchChapterList(manga) else chapters }
-        SMangaUpdate(details.await(), chapterList.await())
-    }
+        },
+        chapters = { if (fetchChapters) fetchChapterList(manga) else chapters },
+    )
 
     private fun Document.parseDetails(manga: SManga): SManga = manga.apply {
         title = selectFirst("meta[property=og:title]")?.attr("content") ?: title
-        thumbnail_url = selectFirst("meta[property=og:image]")?.attr("content")
+        thumbnailUrl = selectFirst("meta[property=og:image]")?.attr("content")
         description = selectFirst("meta[property=og:description]")?.attr("content")
         genre = selectFirst("meta[property=og:cartoon:category]")?.attr("content")
         // 作者字段形如 "Son Yua\,RAKO"，站点用 "\," 转义逗号
@@ -158,9 +154,9 @@ abstract class Ikmmh : KeiSource() {
         author = authorMeta
         artist = authorMeta
         status = when (selectFirst("meta[property=og:cartoon:status]")?.attr("content")?.trim()) {
-            "完结" -> SManga.COMPLETED
-            "连载" -> SManga.ONGOING
-            else -> SManga.UNKNOWN
+            "完结" -> SManga.Status.COMPLETED
+            "连载" -> SManga.Status.ONGOING
+            else -> SManga.Status.UNKNOWN
         }
     }
 
@@ -169,6 +165,7 @@ abstract class Ikmmh : KeiSource() {
         val bookId = manga.url.trim().trimEnd('/').substringAfterLast('/')
         val chapters = client.get(
             "$baseUrl/api/comic/zyz/chapters?ph=1&tempid=3&zpid=$bookId&page=0&line=48&orderby=desc",
+            Fetch.XHR,
         ).parseAs<ChapterListDto> {
             it.replace("\\,", ",")
         }
@@ -178,8 +175,8 @@ abstract class Ikmmh : KeiSource() {
                 url = dto.url
                 name = dto.name
                 // orderby=desc 返回新→旧，编号按站点原顺序（旧→新）反向计算
-                chapter_number = (chapters.length.size - index).toFloat()
-                date_upload = DATE_FORMAT.tryParseDate(dto.stime)
+                chapterNumber = (chapters.length.size - index).toFloat()
+                dateUpload = DATE_FORMAT.tryParseDate(dto.stime)
             }
         }
     }
@@ -189,7 +186,7 @@ abstract class Ikmmh : KeiSource() {
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.host != baseUrl.toHttpUrl().host || url.pathSegments.firstOrNull() != "book") return null
 
-        return client.get(url).asJsoup().parseDetails(SManga.create()).apply {
+        return client.get(url, Fetch.DOCUMENT).asJsoup().parseDetails(SManga.create()).apply {
             this.url = url.encodedPath
         }
     }
@@ -216,7 +213,7 @@ abstract class Ikmmh : KeiSource() {
                 .add("limit", "10")
                 .build()
 
-            val data = client.post("$baseUrl/api/comic/read/pics", body).parseAs<PicsDto>().data
+            val data = client.post("$baseUrl/api/comic/read/pics", Fetch.XHR, body).parseAs<PicsDto>().data
             val batch = data.pic
             if (batch.isEmpty()) break
 
@@ -251,7 +248,7 @@ private fun Ikmmh.parseListItemMangas(document: Document): List<SManga> = docume
             url = link.attr("href")
             title = item.selectFirst("p.title")?.text()
                 ?: link.attr("title").substringBefore(',')
-            thumbnail_url = item.selectFirst("img.img")?.absUrl("src")
+            thumbnailUrl = item.selectFirst("img.img")?.absUrl("src")
         }
     }
 

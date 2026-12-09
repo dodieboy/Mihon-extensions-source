@@ -6,13 +6,17 @@ plugins {
 
 keiyoushi {
     name = "Manhuaren"
-    versionCode = 19
-    contentWarning = ContentWarning.SAFE
-    libVersion = "1.4"
+    versionCode = 2
+    contentWarning = ContentWarning.MIXED
 
     source {
         name = "漫画人"
         lang = "zh"
-        baseUrl = "http://mangaapi.manhuaren.com"
+        baseUrl = "https://mangaapi.manhuaren.com"
+    }
+
+    deeplink {
+        host("www.manhuaren.com")
+        path("/manhua-..*")
     }
 }

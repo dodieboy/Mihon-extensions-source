@@ -6,12 +6,15 @@ plugins {
 
 keiyoushi {
     name = "KuroMangas"
-    versionCode = 12
+    versionCode = 3
     contentWarning = ContentWarning.SAFE
-    libVersion = "1.4"
 
     source {
         lang = "pt-BR"
         baseUrl = "https://kuromangas.com"
+    }
+
+    deeplink {
+        path("/manga/..*")
     }
 }

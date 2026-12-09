@@ -6,14 +6,13 @@ plugins {
 
 keiyoushi {
     name = "ReadManga"
-    versionCode = 48
+    versionCode = 50
     contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
     theme = "grouple"
 
     source {
         baseUrl {
-            custom("https://a.zazaza.me")
+            custom("https://b.zazaza.me")
         }
         lang = "ru"
         id = 5L

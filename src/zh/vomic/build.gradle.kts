@@ -6,14 +6,16 @@ plugins {
 
 keiyoushi {
     name = "vomic"
-    versionCode = 6
+    versionCode = 1
     contentWarning = ContentWarning.SAFE
-    libVersion = "1.4"
 
     source {
         lang = "zh"
-        baseUrl {
-            custom("https://www.vomicmh.com")
-        }
+        baseUrl = "https://vomicmh.com"
+        versionId = 2
+    }
+
+    deeplink {
+        path("/detail/..*")
     }
 }

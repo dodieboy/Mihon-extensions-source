@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Duskoryvile"
-    versionCode = 1
-    contentWarning = ContentWarning.NSFW // or MIXED, please confirm
-    libVersion = "1.4"
+    versionCode = 2
+    contentWarning = ContentWarning.MIXED
 
     source {
         lang = "ar"

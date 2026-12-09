@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "MinoTruyen"
-    versionCode = 5
+    versionCode = 9
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     deeplink {
         path("/.*")
@@ -37,8 +36,4 @@ keiyoushi {
             custom("https://minotruyenv5.xyz")
         }
     }
-}
-
-dependencies {
-    implementation(project(":lib:cryptoaes"))
 }

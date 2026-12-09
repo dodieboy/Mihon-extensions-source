@@ -5,7 +5,6 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
-
 def ascii_validator(value: str) -> str:
     value = value.strip()
     try:
@@ -41,7 +40,6 @@ def validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser):
     args.path = path
 
     # Validate multisrc theme if provided
-    args.is_keisource = True
     if args.multisrc:
         multisrc_dir = path / "lib-multisrc"
         if not multisrc_dir.exists() or not multisrc_dir.is_dir():
@@ -53,12 +51,6 @@ def validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser):
                 f"invalid multisrc theme: '{multisrc_theme}' (not found in '{multisrc_dir}')"
             )
         args.multisrc = multisrc_theme
-
-        if (
-            'libVersion = "1.4"'
-            in (multisrc_dir / multisrc_theme / "build.gradle.kts").read_text()
-        ):
-            args.is_keisource = False
 
 
 def get_ext_classname(extname: str) -> str:
@@ -81,10 +73,7 @@ def write_gradle_file(args: argparse.Namespace, ext_dir: Path) -> None:
         else:
             f.write("\tversionCode = 1\n")
 
-        f.write(f"\tcontentWarning = ContentWarning.{args.content_warning}\n")
-        f.write("\tlibVersion = ")
-        f.write('"1.6"' if args.is_keisource else '"1.4"')
-        f.write("\n\n")
+        f.write(f"\tcontentWarning = ContentWarning.{args.content_warning}\n\n")
 
         f.write("\tsource {\n")
         if args.source_name:
@@ -113,15 +102,14 @@ def write_multisrc_source(f, args: argparse.Namespace, classname: str) -> None:
 
 
 def write_keisource_source(f, classname: str) -> None:
-    """Extension stub targeting lib 1.6."""
     f.write("import eu.kanade.tachiyomi.source.model.FilterList\n")
     f.write("import eu.kanade.tachiyomi.source.model.MangasPage\n")
     f.write("import eu.kanade.tachiyomi.source.model.Page\n")
     f.write("import eu.kanade.tachiyomi.source.model.SChapter\n")
     f.write("import eu.kanade.tachiyomi.source.model.SManga\n")
-    f.write("import eu.kanade.tachiyomi.source.model.SMangaUpdate\n")
     f.write("import keiyoushi.annotation.Source\n")
     f.write("import keiyoushi.source.KeiSource\n")
+    f.write("import keiyoushi.source.SMangaUpdate\n")
     f.write("import okhttp3.HttpUrl\n")
     f.write("import java.lang.UnsupportedOperationException\n\n")
 
@@ -141,7 +129,7 @@ def write_keisource_source(f, classname: str) -> None:
 
     f.write("\toverride suspend fun getMangaByUrl(url: HttpUrl): SManga? = null\n\n")
 
-    f.write("\toverride suspend fun fetchMangaUpdate(\n")
+    f.write("\toverride suspend fun getMangaUpdate(\n")
     f.write("\t\tmanga: SManga,\n")
     f.write("\t\tchapters: List<SChapter>,\n")
     f.write("\t\tfetchDetails: Boolean,\n")

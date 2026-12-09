@@ -6,15 +6,16 @@ import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstance
 import keiyoushi.utils.getPreferencesLazy
@@ -58,9 +59,9 @@ abstract class Alphapolis :
         }
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage = client.get("$baseUrl/manga/official/ranking?category=total", desktopHeaders).toMangasPage()
+    override suspend fun getPopularMangaList(page: Int): MangasPage = client.get("$baseUrl/manga/official/ranking?category=total", desktopHeaders, Fetch.DOCUMENT).toMangasPage()
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = client.get("$baseUrl/manga/official/search?page=$page", desktopHeaders).toMangasPage()
+    override suspend fun getLatestMangaList(page: Int): MangasPage = client.get("$baseUrl/manga/official/search?page=$page", desktopHeaders, Fetch.DOCUMENT).toMangasPage()
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         fun Builder.addFilter(param: String, filter: Filter.Group<FilterTag>) = filter.state.filter { it.state }.forEachIndexed { i, option -> addQueryParameter("$param[$i]", option.value) }
@@ -76,7 +77,7 @@ abstract class Alphapolis :
                 addFilter("rental", filters.firstInstance<RentalFilter>())
                 addFilter("is_free_daily", "enable", filters.firstInstance<DailyFreeFilter>())
             }.build()
-        return client.get(url, desktopHeaders).toMangasPage()
+        return client.get(url, desktopHeaders, Fetch.DOCUMENT).toMangasPage()
     }
 
     private fun Response.toMangasPage(): MangasPage {
@@ -86,14 +87,14 @@ abstract class Alphapolis :
                 setUrlWithoutDomain(it.absUrl("href"))
                 title = it.selectFirst(".title, .official-manga-sub-like_ranking--list_title, .official-manga-sub-like_ranking--panel_title")!!.text()
                 val thumb = it.selectFirst(".panel, img, .official-manga-sub-like_ranking--panel_thumbnail")
-                thumbnail_url = thumb?.absUrl("data-src")?.ifEmpty { thumb.absUrl("data-bg") }
+                thumbnailUrl = thumb?.absUrl("data-src")?.ifEmpty { thumb.absUrl("data-bg") }
             }
         }
         val hasNextPage = document.selectFirst("i.fa.fa-angle-double-right") != null
         return MangasPage(mangas, hasNextPage)
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -101,7 +102,7 @@ abstract class Alphapolis :
     ): SMangaUpdate = coroutineScope {
         val mangas = async {
             if (!fetchDetails) return@async manga
-            val document = client.get(getMangaUrl(manga), desktopHeaders).asJsoup()
+            val document = client.get(getMangaUrl(manga), desktopHeaders, Fetch.DOCUMENT).asJsoup()
             SManga.create().apply {
                 title = document.selectFirst(".manga-detail-description > .title > h1")!!.text()
                 val authors = document.select(".manga-detail-description .author-label .authors .mangaka").toList()
@@ -114,12 +115,12 @@ abstract class Alphapolis :
                 description = document.selectFirst(".manga-detail-outline .outline")?.text()
                 genre = document.select(".manga-detail-tags .official-manga-tags .official-manga-tag").joinToString { it.text() }
                 status = when (document.selectFirst(".wrap-content-status a[href*=complete]")?.text()) {
-                    "連載中" -> SManga.ONGOING
-                    "完結" -> SManga.COMPLETED
-                    "休載中" -> SManga.ON_HIATUS
-                    else -> SManga.UNKNOWN
+                    "連載中" -> SManga.Status.ONGOING
+                    "完結" -> SManga.Status.COMPLETED
+                    "休載中" -> SManga.Status.ON_HIATUS
+                    else -> SManga.Status.UNKNOWN
                 }
-                thumbnail_url = document.selectFirst(".manga-bigbanner img")?.absUrl("src")
+                thumbnailUrl = document.selectFirst(".manga-bigbanner img")?.absUrl("src")
             }
         }
 
@@ -127,7 +128,7 @@ abstract class Alphapolis :
             if (!fetchChapters) return@async chapters
             val mangaId = (baseUrl + manga.url).toHttpUrl().pathSegments.last().toInt()
             val body = ChapterRequestBody(mangaId).toJsonRequestBody()
-            val result = client.post("$baseUrl/manga/official/episodes.json", xsrfHeaders(), body).parseAs<ChapterResponse>()
+            val result = client.post("$baseUrl/manga/official/episodes.json", xsrfHeaders(), Fetch.XHR, body).parseAs<ChapterResponse>()
             val hideLocked = preferences.getBoolean(HIDE_LOCKED_PREF_KEY, false)
             result.episodes.filter { !hideLocked || !it.isLocked }.map { it.toSChapter(baseUrl) }.reversed()
         }
@@ -150,7 +151,7 @@ abstract class Alphapolis :
 
         for (resolution in listOf("full_hd", "standard")) {
             val body = ViewerRequestBody(episodeId, false, mangaId, false, resolution).toJsonRequestBody()
-            val result = client.post("$baseUrl/manga/official/viewer.json", viewerHeaders, body).parseAs<ViewerResponse>()
+            val result = client.post("$baseUrl/manga/official/viewer.json", viewerHeaders, Fetch.XHR, body).parseAs<ViewerResponse>()
             val page = result.page ?: continue
             val keys = page.placeholder.extractKeys()
             val pages = page.images.mapIndexed { i, img ->

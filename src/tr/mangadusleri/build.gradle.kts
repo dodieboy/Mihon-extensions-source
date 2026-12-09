@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Mangadusleri"
-    versionCode = 33
+    versionCode = 1
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.4"
 
     source {
         versionId = 2
@@ -16,5 +15,9 @@ keiyoushi {
         baseUrl {
             custom("https://mangadusleri.mom")
         }
+    }
+
+    deeplink {
+        path("/manga/..*")
     }
 }

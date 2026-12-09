@@ -1,15 +1,16 @@
 package eu.kanade.tachiyomi.extension.vi.thienthaitruyen
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
@@ -31,7 +32,7 @@ abstract class ThienThaiTruyen : KeiSource() {
     override fun OkHttpClient.Builder.configureClient() = rateLimit(5)
 
     // ============================== Popular ===============================
-    override suspend fun getPopularManga(page: Int): MangasPage = getMangaList(
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getMangaList(
         page = page,
         query = "",
         filters = FilterList(StatusFilter(), SortFilter().apply { state = 1 }),
@@ -61,11 +62,11 @@ abstract class ThienThaiTruyen : KeiSource() {
     private fun mangaFromElement(element: Element): SManga = SManga.create().apply {
         setUrlWithoutDomain(element.absUrl("href"))
         title = element.selectFirst("span.line-clamp-2")!!.text()
-        thumbnail_url = element.selectFirst("img[src]")?.absUrl("src")
+        thumbnailUrl = element.selectFirst("img[src]")?.absUrl("src")
     }
 
     // ============================== Latest ================================
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getMangaList(
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getMangaList(
         page = page,
         query = "",
         filters = FilterList(StatusFilter(), SortFilter()),
@@ -89,7 +90,7 @@ abstract class ThienThaiTruyen : KeiSource() {
             addQueryParameter("page", page.toString())
         }.build()
 
-        return parseMangaListPage(client.get(url).asJsoup())
+        return parseMangaListPage(client.get(url, Fetch.DOCUMENT).asJsoup())
     }
 
     // ============================== Details ===============================
@@ -105,7 +106,7 @@ abstract class ThienThaiTruyen : KeiSource() {
         status = parseStatus(document.infoValue("Trạng thái"))
         description = document.selectFirst("p.comic-content.desk, p.comic-content.mobile, p.comic-content")
             ?.text()
-        thumbnail_url = document.selectFirst("img[alt=poster]")?.absUrl("src")
+        thumbnailUrl = document.selectFirst("img[alt=poster]")?.absUrl("src")
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
@@ -115,16 +116,16 @@ abstract class ThienThaiTruyen : KeiSource() {
         val manga = SManga.create().apply {
             setUrlWithoutDomain("/truyen-tranh/$slug")
         }
-        return fetchMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get("$baseUrl${manga.url}").asJsoup()
+        val document = client.get("$baseUrl${manga.url}", Fetch.DOCUMENT).asJsoup()
         return SMangaUpdate(
             manga = parseMangaDetails(document, manga),
             chapters = parseChapterList(document),
@@ -136,12 +137,12 @@ abstract class ThienThaiTruyen : KeiSource() {
         ?.nextElementSibling()
         ?.text()
 
-    private fun parseStatus(status: String?): Int {
-        val normalizedStatus = status?.lowercase() ?: return SManga.UNKNOWN
+    private fun parseStatus(status: String?): SManga.Status {
+        val normalizedStatus = status?.lowercase() ?: return SManga.Status.UNKNOWN
         return when {
-            "đang ra" in normalizedStatus -> SManga.ONGOING
-            "hoàn thành" in normalizedStatus -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "đang ra" in normalizedStatus -> SManga.Status.ONGOING
+            "hoàn thành" in normalizedStatus -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
     }
 
@@ -159,7 +160,7 @@ abstract class ThienThaiTruyen : KeiSource() {
             SChapter.create().apply {
                 setUrlWithoutDomain(url)
                 this.name = name
-                date_upload = parseChapterDate(element.selectFirst("p.text-xs span")?.text())
+                dateUpload = parseChapterDate(element.selectFirst("p.text-xs span")?.text())
             }
         }
 
@@ -194,7 +195,7 @@ abstract class ThienThaiTruyen : KeiSource() {
 
     // ============================== Pages =================================
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get("$baseUrl${chapter.url}").asJsoup()
+        val document = client.get("$baseUrl${chapter.url}", Fetch.DOCUMENT).asJsoup()
 
         val imageUrls = document
             .select("div.w-full.mx-auto.center img:not([title=banner])")
@@ -213,7 +214,7 @@ abstract class ThienThaiTruyen : KeiSource() {
     // ============================== Filters ===============================
     override val supportsFilterFetching get() = true
 
-    override suspend fun fetchFilterData(): JsonElement = client.get("$baseUrl/tim-kiem-nang-cao").asJsoup()
+    override suspend fun fetchFilterData(): JsonElement = client.get("$baseUrl/tim-kiem-nang-cao", Fetch.DOCUMENT).asJsoup()
         .select("#genres-filter input[name='genres[]'][value]")
         .mapNotNull { input ->
             val name = input.parent()?.text()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
@@ -227,8 +228,8 @@ abstract class ThienThaiTruyen : KeiSource() {
     // =============================== Related ==============================
     override val supportsRelatedMangas get() = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
-        val document = client.get("$baseUrl${manga.url}").asJsoup()
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
+        val document = client.get("$baseUrl${manga.url}", Fetch.DOCUMENT).asJsoup()
         val relatedContainer = document.select("h2")
             .firstOrNull { it.text() == "Liên quan" }
             ?.parent()
@@ -244,7 +245,7 @@ abstract class ThienThaiTruyen : KeiSource() {
             SManga.create().apply {
                 setUrlWithoutDomain(link.absUrl("href"))
                 this.title = title
-                thumbnail_url = card.selectFirst("img[src]")?.absUrl("src")
+                thumbnailUrl = card.selectFirst("img[src]")?.absUrl("src")
             }
         }.distinctBy { it.url }
     }

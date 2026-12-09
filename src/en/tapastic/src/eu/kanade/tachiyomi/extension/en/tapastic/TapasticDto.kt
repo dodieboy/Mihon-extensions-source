@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.en.tapastic
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -27,7 +27,7 @@ class MangaDto(
 
     fun toSManga() = SManga.create().apply {
         title = this@MangaDto.title
-        thumbnail_url = this@MangaDto.thumbnailUrl
+        thumbnailUrl = this@MangaDto.thumbnailUrl
         description = this@MangaDto.description
         url = "/series/${this@MangaDto.seriesId}"
     }
@@ -85,10 +85,11 @@ class ChapterDto(
     val scene: Float,
     val scheduled: Boolean,
 ) {
-    fun toSChapter() = SChapter.create().apply {
-        name = if (unlocked || free) title else "🔒 $title "
-        date_upload = DATE_FORMAT.tryParse(date)
-        chapter_number = scene
+    fun toSChapter(showEpisodeNumber: Boolean) = SChapter.create().apply {
+        val displayTitle = if (showEpisodeNumber) "${scene.toString().removeSuffix(".0")} - $title" else title
+        name = if (unlocked || free) displayTitle else "🔒 $displayTitle "
+        dateUpload = DATE_FORMAT.tryParse(date)
+        chapterNumber = scene
         url = "/episode/${this@ChapterDto.id}"
     }
     companion object {

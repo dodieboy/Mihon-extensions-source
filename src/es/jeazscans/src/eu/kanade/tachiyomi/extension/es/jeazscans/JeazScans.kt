@@ -2,15 +2,16 @@ package eu.kanade.tachiyomi.extension.es.jeazscans
 
 import android.util.Base64
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParseDate
@@ -25,7 +26,6 @@ import java.util.Locale
 
 @Source
 abstract class JeazScans : KeiSource() {
-
     override fun OkHttpClient.Builder.configureClient() = rateLimit(2)
 
     private val dateFormat = DateTimeFormatterBuilder()
@@ -34,26 +34,26 @@ abstract class JeazScans : KeiSource() {
         .toFormatter(Locale.US)
 
     // The site migrated to custom home sections and PHP routes for search.
-    override suspend fun getPopularManga(page: Int): MangasPage {
-        val document = client.get("$baseUrl/").asJsoup()
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
+        val document = client.get("$baseUrl/", Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("a.popular-card[href*='manga.php?id=']").map { element ->
             SManga.create().apply {
                 setUrlWithoutDomain(element.attr("abs:href"))
                 title = element.selectFirst(".popular-info strong")!!.text()
-                thumbnail_url = element.selectFirst("img")?.attr("abs:src")
+                thumbnailUrl = element.selectFirst("img")?.attr("abs:src")
             }
         }.distinctBy { it.url }
         return MangasPage(mangas, false)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
-        val document = client.get("$baseUrl/").asJsoup()
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
+        val document = client.get("$baseUrl/", Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("article.release-card").map { element ->
             SManga.create().apply {
                 val link = element.selectFirst("a.release-title")!!
                 setUrlWithoutDomain(link.attr("abs:href"))
                 title = link.text()
-                thumbnail_url = element.selectFirst("img")?.attr("abs:src")
+                thumbnailUrl = element.selectFirst("img")?.attr("abs:src")
             }
         }
 
@@ -61,25 +61,25 @@ abstract class JeazScans : KeiSource() {
     }
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
-        if (query.isBlank()) return getLatestUpdates(page)
+        if (query.isBlank()) return getLatestMangaList(page)
 
         val url = "$baseUrl/ajax_search.php".toHttpUrl().newBuilder()
             .addQueryParameter("q", query.trim())
             .build()
 
-        val items = client.get(url).parseAs<List<SearchResponseItem>>()
+        val items = client.get(url, Fetch.XHR).parseAs<List<SearchResponseItem>>()
         val mangas = items.mapNotNull { it.toSManga(baseUrl) }
 
         return MangasPage(mangas, false)
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(getMangaUrl(manga)).asJsoup()
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
 
         val updatedManga = mangaDetailsParse(document)
         val updatedChapters = if (fetchChapters) chapterList(document) else chapters
@@ -98,18 +98,18 @@ abstract class JeazScans : KeiSource() {
             }
         }
 
-        thumbnail_url = document.selectFirst("div.lg\\:col-span-3 div.cultivation-panel img")?.attr("abs:src")
+        thumbnailUrl = document.selectFirst("div.lg\\:col-span-3 div.cultivation-panel img")?.attr("abs:src")
 
         genre = document.select("a[href*='directorio.php?genero=']").joinToString { it.text() }
 
         val statusText = document.selectFirst("span.status-badge")?.text().orEmpty().lowercase()
         if (statusText.isNotEmpty()) {
             status = when {
-                statusText.contains("complet") -> SManga.COMPLETED
-                arrayOf("pausa", "hiato").any { statusText.contains(it) } -> SManga.ON_HIATUS
-                arrayOf("cancel", "aband").any { statusText.contains(it) } -> SManga.CANCELLED
-                arrayOf("cultivo", "curso", "ongoing", "emision").any { statusText.contains(it) } -> SManga.ONGOING
-                else -> SManga.UNKNOWN
+                statusText.contains("complet") -> SManga.Status.COMPLETED
+                arrayOf("pausa", "hiato").any { statusText.contains(it) } -> SManga.Status.ON_HIATUS
+                arrayOf("cancel", "aband").any { statusText.contains(it) } -> SManga.Status.CANCELLED
+                arrayOf("cultivo", "curso", "ongoing", "emision").any { statusText.contains(it) } -> SManga.Status.ONGOING
+                else -> SManga.Status.UNKNOWN
             }
         }
     }
@@ -128,15 +128,15 @@ abstract class JeazScans : KeiSource() {
                 .addQueryParameter("limit", CHAPTERS_PER_REQUEST.toString())
                 .addQueryParameter("orden", "desc")
                 .build()
-            val result = client.get(apiUrl).parseAs<ChaptersResponse>()
+            val result = client.get(apiUrl, Fetch.XHR).parseAs<ChaptersResponse>()
 
             result.chapters.filterNot { it.isLocked }.mapTo(chapters) { chapter ->
                 SChapter.create().apply {
                     // Same number format as the chapter links rendered by the site
                     url = "/leer/$slug/capitulo-${chapter.number.toBigDecimal().setScale(2)}"
-                    chapter_number = chapter.number.toFloat()
+                    chapterNumber = chapter.number.toFloat()
                     name = chapter.title.ifEmpty { "Chapter ${chapter.number}" }
-                    date_upload = parseChapterDate(chapter.publishedAt)
+                    dateUpload = parseChapterDate(chapter.publishedAt)
                 }
             }
 
@@ -175,7 +175,7 @@ abstract class JeazScans : KeiSource() {
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get(getChapterUrl(chapter)).asJsoup()
+        val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
         val imageElements = document.select(
             ".page-container img.reader-page-image, .page-container img.protected-img, .reader-body img, .reading-content img",
         )
@@ -197,7 +197,7 @@ abstract class JeazScans : KeiSource() {
     }
 
     // The image endpoint returns 403 unless the request accepts images
-    override fun imageRequest(page: Page): Request = super.imageRequest(page).newBuilder()
+    override fun getImageRequest(page: Page): Request = super.getImageRequest(page).newBuilder()
         .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
         .build()
 
@@ -209,7 +209,7 @@ abstract class JeazScans : KeiSource() {
             .set("Referer", document.location())
             .build()
 
-        val payload = client.get(apiUrl, requestHeaders).parseAs<ApiLectorResponse>()
+        val payload = client.get(apiUrl, requestHeaders, Fetch.XHR).parseAs<ApiLectorResponse>()
         if (!payload.success) throw Exception("API returned error")
 
         val pages = payload.paginas

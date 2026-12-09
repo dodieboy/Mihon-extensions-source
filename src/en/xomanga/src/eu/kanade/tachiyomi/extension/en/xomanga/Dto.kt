@@ -1,13 +1,14 @@
 package eu.kanade.tachiyomi.extension.en.xomanga
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.tryParse
+import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import java.text.SimpleDateFormat
-import java.util.Locale
+import java.time.format.DateTimeFormatter
+import kotlin.time.Instant
 
 @Serializable
 class IndexResponse(
@@ -23,7 +24,7 @@ class Manga(
     fun toSManga(baseUrl: String) = SManga.create().apply {
         url = (baseUrl + link).toHttpUrl().queryParameter("id").toString()
         title = this@Manga.title
-        thumbnail_url = image
+        thumbnailUrl = image
     }
 
     fun matchesQuery(query: String): Boolean = query.isEmpty() || title.lowercase().contains(query)
@@ -48,13 +49,13 @@ class DetailsResponse(
         description = this@DetailsResponse.description
         genre = tags?.joinToString()
         status = when (this@DetailsResponse.status) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
-        thumbnail_url = cover
+        thumbnailUrl = cover
     }
 }
 
@@ -63,20 +64,29 @@ class Chapters(
     private val chapter: Float,
     private val link: String,
     private val date: String,
+    @SerialName("is_vip") private val vip: Boolean? = false,
 ) {
-    fun toSChapter(baseUrl: String) = SChapter.create().apply {
-        val urlLink = (baseUrl + link).toHttpUrl()
-        val slug = urlLink.queryParameter("id")
-        val chapterNum = urlLink.queryParameter("ch")
-        val chapterStr = if (chapter % 1f == 0f) chapter.toInt().toString() else chapter.toString()
-        url = "$slug#$chapterNum"
-        name = "Chapter $chapterStr"
-        date_upload = dateFormat.tryParse(date)
-        chapter_number = chapter
+    fun toSChapter(baseUrl: String, hideVip: Boolean): SChapter? {
+        if (hideVip && vip == true) return null
+        val prefix = if (vip == true) "\uD83D\uDD12 " else ""
+        return SChapter.create().apply {
+            val urlLink = (baseUrl + link).toHttpUrl()
+            val slug = urlLink.queryParameter("id")
+            val chapterNum = urlLink.queryParameter("ch")
+            val chapterStr = if (chapter % 1f == 0f) chapter.toInt().toString() else chapter.toString()
+            url = "$slug#$chapterNum"
+            name = "${prefix}Chapter $chapterStr"
+            dateUpload = if (date.endsWith("Z")) {
+                Instant.tryParse(date)
+            } else {
+                dateFormat.tryParseDate(date)
+            }
+            chapterNumber = chapter
+        }
     }
 }
 
-private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
 @Serializable
 class ImageResponse(

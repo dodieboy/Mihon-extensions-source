@@ -1,14 +1,15 @@
 package eu.kanade.tachiyomi.extension.all.leagueoflegends
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParse
 import kotlinx.coroutines.async
@@ -27,23 +28,23 @@ abstract class LOLUniverse : KeiSource() {
 
     override fun Headers.Builder.configureHeaders() = set("Origin", UNIVERSE_URL).set("Referer", "$UNIVERSE_URL/")
 
-    override suspend fun getPopularManga(page: Int): MangasPage = client.get("$MEEPS_URL/$siteLang/comics/index.json")
+    override suspend fun getPopularMangaList(page: Int): MangasPage = client.get("$MEEPS_URL/$siteLang/comics/index.json", Fetch.XHR)
         .parseAs<LOLHub>()
         .mapNotNull {
             SManga.create().apply {
                 title = it.title ?: return@mapNotNull null
                 url = it.toString()
                 description = it.description!!.clean()
-                thumbnail_url = it.background.toString()
+                thumbnailUrl = it.background.toString()
                 genre = it.subtitle ?: it.champions?.joinToString()
             }
         }.run { MangasPage(this, false) }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = throw UnsupportedOperationException()
+    override suspend fun getLatestMangaList(page: Int): MangasPage = throw UnsupportedOperationException()
 
-    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = getPopularManga(page).filter(query)
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = getPopularMangaList(page).filter(query)
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -52,15 +53,15 @@ abstract class LOLUniverse : KeiSource() {
         if (!fetchChapters) return SMangaUpdate(manga, chapters)
 
         if ('/' !in manga.url) {
-            val issues = client.get("$MEEPS_URL/$siteLang/comics/${manga.url}/index.json").parseAs<LOLIssues>()
+            val issues = client.get("$MEEPS_URL/$siteLang/comics/${manga.url}/index.json", Fetch.XHR).parseAs<LOLIssues>()
             val updatedChapters = coroutineScope {
                 issues.map {
                     async {
                         SChapter.create().apply {
                             name = it.title!!
                             url = it.toString()
-                            chapter_number = it.index ?: -1f
-                            date_upload = fetchDate()
+                            chapterNumber = it.index ?: -1f
+                            dateUpload = fetchDate()
                         }
                     }
                 }.awaitAll()
@@ -71,8 +72,8 @@ abstract class LOLUniverse : KeiSource() {
         val chapter = SChapter.create().apply {
             url = manga.url
             name = "One Shot"
-            chapter_number = 0f
-            date_upload = fetchDate()
+            chapterNumber = 0f
+            dateUpload = fetchDate()
         }
         return SMangaUpdate(manga, listOf(chapter))
     }
@@ -81,7 +82,7 @@ abstract class LOLUniverse : KeiSource() {
         Page(idx, imageUrl = img.toString())
     }
 
-    private suspend fun fetchPages(chapter: SChapter) = client.get("$COMICS_URL/$siteLang/${chapter.url}/index.json").parseAs<LOLPages>()
+    private suspend fun fetchPages(chapter: SChapter) = client.get("$COMICS_URL/$siteLang/${chapter.url}/index.json", Fetch.XHR).parseAs<LOLPages>()
 
     // The chapter date is only available in the page list
     private suspend fun SChapter.fetchDate() = Instant.tryParse(fetchPages(this).date)

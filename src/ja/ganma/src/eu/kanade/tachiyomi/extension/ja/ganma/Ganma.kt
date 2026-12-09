@@ -4,14 +4,15 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.boolean
 import keiyoushi.utils.firstInstance
 import keiyoushi.utils.getPreferencesLazy
@@ -54,10 +55,11 @@ abstract class Ganma :
     }
 
     // Popular
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val result = client.post(
             apiUrl,
             desktopHeaders,
+            Fetch.XHR,
             graphQLBody(
                 operationName = "home",
                 variables = EmptyVariables,
@@ -69,7 +71,7 @@ abstract class Ganma :
     }
 
     // Latest
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         if (page == 1) lastCursor = null
         return dayOfWeekPage(LocalDate.now(jst).dayOfWeek.name)
     }
@@ -78,6 +80,7 @@ abstract class Ganma :
         val result = client.post(
             apiUrl,
             desktopHeaders,
+            Fetch.XHR,
             graphQLBody(
                 operationName = "serialMagazinesByDayOfWeek",
                 variables = DayOfWeekVariables(dayOfWeek, lastCursor),
@@ -96,6 +99,7 @@ abstract class Ganma :
             val result = client.post(
                 apiUrl,
                 desktopHeaders,
+                Fetch.XHR,
                 graphQLBody(
                     operationName = "magazinesByKeywordSearch",
                     variables = SearchVariables(query, lastCursor),
@@ -115,6 +119,7 @@ abstract class Ganma :
         val result = client.post(
             apiUrl,
             desktopHeaders,
+            Fetch.XHR,
             graphQLBody(
                 operationName = "finishedMagazines",
                 variables = FinishedVariables(lastCursor),
@@ -132,7 +137,7 @@ abstract class Ganma :
 
     override fun getMangaUrl(manga: SManga) = "$baseUrl/web/magazine/${manga.url}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -144,6 +149,7 @@ abstract class Ganma :
             client.post(
                 apiUrl,
                 desktopHeaders,
+                Fetch.XHR,
                 graphQLBody(
                     operationName = "magazineDetail",
                     variables = MagazineDetailVariables(manga.url),
@@ -157,6 +163,7 @@ abstract class Ganma :
             client.post(
                 apiUrl,
                 desktopHeaders,
+                Fetch.XHR,
                 graphQLBody(
                     operationName = "storyInfoList",
                     variables = ChapterListVariables(manga.url, 9999, null),
@@ -182,6 +189,7 @@ abstract class Ganma :
         val result = client.post(
             apiUrl,
             apiHeaders,
+            Fetch.XHR,
             graphQLBody(
                 operationName = "magazineStoryForReader",
                 variables = ViewerVariables(chapter.memo["alias"]!!.string, chapter.url),

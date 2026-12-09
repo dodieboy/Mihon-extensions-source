@@ -6,13 +6,16 @@ plugins {
 
 keiyoushi {
     name = "XXX Yaoi"
-    versionCode = 4
+    versionCode = 79
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
-    theme = "madara"
 
     source {
         lang = "pt-BR"
         baseUrl = "https://3xyaoi.com"
+        versionId = 2
+    }
+
+    deeplink {
+        path("/bl/..*")
     }
 }

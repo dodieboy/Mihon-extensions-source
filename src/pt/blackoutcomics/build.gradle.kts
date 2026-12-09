@@ -6,12 +6,15 @@ plugins {
 
 keiyoushi {
     name = "Blackout Comics"
-    versionCode = 10
-    contentWarning = ContentWarning.NSFW // or MIXED, please confirm
-    libVersion = "1.4"
+    versionCode = 2
+    contentWarning = ContentWarning.NSFW
 
     source {
         lang = "pt-BR"
         baseUrl = "https://blackoutcomics.com"
+    }
+
+    deeplink {
+        path("/comics/..*")
     }
 }

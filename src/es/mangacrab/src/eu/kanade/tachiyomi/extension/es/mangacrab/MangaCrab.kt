@@ -2,14 +2,15 @@ package eu.kanade.tachiyomi.extension.es.mangacrab
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.parseAs
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -50,7 +51,7 @@ abstract class MangaCrab : KeiSource() {
             .build()
 
         val dto = client
-            .get(url)
+            .get(url, Fetch.XHR)
             .parseAs<MangaCrabMangasDto>()
 
         return MangasPage(
@@ -59,12 +60,12 @@ abstract class MangaCrab : KeiSource() {
         )
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getMangasPage(
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getMangasPage(
         page = page,
         feed = "discover",
     )
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getMangasPage(
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getMangasPage(
         page = page,
         feed = "updated",
     )
@@ -127,7 +128,7 @@ abstract class MangaCrab : KeiSource() {
         OriginFilter(),
     )
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -145,7 +146,7 @@ abstract class MangaCrab : KeiSource() {
 
         val detailsDto = if (savedMangaId == null) {
             client
-                .get("$baseUrl/api/mv/mangas/by-slug/$slug")
+                .get("$baseUrl/api/mv/mangas/by-slug/$slug", Fetch.XHR)
                 .parseAs<MangaCrabMangaDto>()
         } else {
             null
@@ -156,7 +157,7 @@ abstract class MangaCrab : KeiSource() {
         val detailsDeferred = if (savedMangaId != null && fetchDetails) {
             async {
                 client
-                    .get("$baseUrl/api/mv/mangas/by-slug/$slug")
+                    .get("$baseUrl/api/mv/mangas/by-slug/$slug", Fetch.XHR)
                     .parseAs<MangaCrabMangaDto>()
             }
         } else {
@@ -168,6 +169,7 @@ abstract class MangaCrab : KeiSource() {
                 client
                     .get(
                         "$baseUrl/api/mv/mangas/$mangaId/chapters?per_page=$CHAPTERS_PER_PAGE",
+                        Fetch.XHR,
                     )
                     .parseAs<MangaCrabChaptersDto>()
             }
@@ -219,15 +221,14 @@ abstract class MangaCrab : KeiSource() {
             ?.content
             ?: throw Exception("No se pudo obtener la información del capítulo")
 
-        val chapterIndex = chapter.memo["chapterIndex"]
-            ?.jsonPrimitive
-            ?.content
-            ?: throw Exception("No se pudo obtener la información del capítulo")
+        val url = "$baseUrl/api/mv/mangas/$mangaId/chapter"
+            .toHttpUrl()
+            .newBuilder()
+            .addQueryParameter("chapter_slug", chapter.url.substringAfterLast('/'))
+            .build()
 
         val chapterDto = client
-            .get(
-                "$baseUrl/api/mv/mangas/$mangaId/chapter?cap_index=$chapterIndex",
-            )
+            .get(url, Fetch.XHR)
             .parseAs<MangaCrabChapterDto>()
 
         if (chapterDto.is_locked || chapterDto.is_vip_chapter || !chapterDto.can_download) {
@@ -256,7 +257,7 @@ abstract class MangaCrab : KeiSource() {
             .orEmpty()
     }
 
-    override fun imageRequest(page: Page): Request {
+    override fun getImageRequest(page: Page): Request {
         val pageUrl = page.imageUrl.orEmpty()
         val imageUrl = pageUrl.substringBefore("#nodeHeader=")
         val securityHeader = pageUrl.substringAfter("#nodeHeader=", "")
@@ -274,7 +275,7 @@ abstract class MangaCrab : KeiSource() {
     private fun MangaCrabMangaDto.asSManga(): SManga = SManga.create().apply {
         title = this@asSManga.title
         setUrlWithoutDomain(this@asSManga.permalink)
-        thumbnail_url = this@asSManga.cover
+        thumbnailUrl = this@asSManga.cover
 
         description = this@asSManga.description
             .replace("\r\n", "\n")
@@ -284,11 +285,11 @@ abstract class MangaCrab : KeiSource() {
             .joinToString(", ") { it.name }
 
         status = when (this@asSManga.status?.raw) {
-            "on-going", "en curso" -> SManga.ONGOING
-            "end", "finalizado" -> SManga.COMPLETED
-            "canceled" -> SManga.CANCELLED
-            "on-hold", "hiato" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "on-going", "en curso" -> SManga.Status.ONGOING
+            "end", "finalizado" -> SManga.Status.COMPLETED
+            "canceled" -> SManga.Status.CANCELLED
+            "on-hold", "hiato" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
     }
 
@@ -303,10 +304,9 @@ abstract class MangaCrab : KeiSource() {
         memo = JsonObject(
             mapOf(
                 "mangaId" to JsonPrimitive(mangaId),
-                "chapterIndex" to JsonPrimitive(index),
             ),
         )
-        date_upload = Instant
+        dateUpload = Instant
             .parseOrNull("${date.replace(" ", "T")}Z")
             ?.toEpochMilliseconds()
             ?: 0L

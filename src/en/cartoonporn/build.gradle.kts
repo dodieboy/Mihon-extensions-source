@@ -1,0 +1,17 @@
+import io.github.keiyoushi.gradle.api.ContentWarning
+
+plugins {
+    alias(kei.plugins.extension)
+}
+
+keiyoushi {
+    name = "CartoonPorn"
+    versionCode = 1
+    contentWarning = ContentWarning.NSFW
+    theme = "madara"
+
+    source {
+        lang = "en"
+        baseUrl = "https://cartoonporn.to"
+    }
+}

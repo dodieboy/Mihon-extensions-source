@@ -1,0 +1,19 @@
+import io.github.keiyoushi.gradle.api.ContentWarning
+
+plugins {
+    alias(kei.plugins.extension)
+}
+
+keiyoushi {
+    name = "Manga Bab"
+    pkgName = "ar.arabhentai"
+    versionCode = 3
+    contentWarning = ContentWarning.NSFW
+
+    source {
+        name = "مانجا باب"
+        lang = "ar"
+        baseUrl = "https://mangabab.com"
+        id = 6899943547168982381L
+    }
+}

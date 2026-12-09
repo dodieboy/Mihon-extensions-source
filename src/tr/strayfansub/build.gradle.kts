@@ -6,13 +6,12 @@ plugins {
 
 keiyoushi {
     name = "Stray Fansub"
-    versionCode = 4
-    contentWarning = ContentWarning.NSFW // or MIXED, please confirm
-    libVersion = "1.4"
-    theme = "madaralegacy"
+    theme = "mangathemesia"
+    versionCode = 1
+    contentWarning = ContentWarning.NSFW
 
     source {
+        baseUrl = "https://strayfansub.buzz"
         lang = "tr"
-        baseUrl = "https://strayfansub.net"
     }
 }

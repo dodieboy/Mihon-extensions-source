@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.multisrc.natsuid
 
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.toJsonString
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -27,6 +27,8 @@ class Manga(
     val meta: MangaMeta? = null,
     @SerialName("_embedded")
     val embedded: Embedded,
+    @SerialName("yoast_head_json")
+    private val yoast: Yoast? = null,
 ) {
     val isNovel get() = embedded.getTerms("type").contains("Novel")
 
@@ -50,7 +52,9 @@ class Manga(
                 append(altTitles.joinToString("\n") { "- $it" })
             }
         }.trim()
-        thumbnail_url = embedded.featuredMedia?.firstOrNull()?.sourceUrl
+        // private featured media embeds as a rest_forbidden error without source_url, yoast still has the cover
+        thumbnailUrl = embedded.featuredMedia?.firstOrNull()?.sourceUrl
+            ?: yoast?.ogImage?.firstOrNull()?.url
         author = embedded.getTerms("series-author").joinToString()
         artist = embedded.getTerms("artist").joinToString()
         genre = buildSet {
@@ -59,11 +63,11 @@ class Manga(
         }.joinToString()
         status = with(embedded.getTerms("status")) {
             when {
-                contains("Ongoing") -> SManga.ONGOING
-                contains("Completed") -> SManga.COMPLETED
-                contains("Cancelled") -> SManga.CANCELLED
-                contains("On Hiatus") -> SManga.ON_HIATUS
-                else -> SManga.UNKNOWN
+                contains("Ongoing") -> SManga.Status.ONGOING
+                contains("Completed") -> SManga.Status.COMPLETED
+                contains("Cancelled") -> SManga.Status.CANCELLED
+                contains("On Hiatus") -> SManga.Status.ON_HIATUS
+                else -> SManga.Status.UNKNOWN
             }
         }
         memo = buildJsonObject {
@@ -97,7 +101,18 @@ class Embedded(
 @Serializable
 class FeaturedMedia(
     @SerialName("source_url")
-    val sourceUrl: String,
+    val sourceUrl: String? = null,
+)
+
+@Serializable
+class Yoast(
+    @SerialName("og_image")
+    val ogImage: List<OgImage>? = null,
+)
+
+@Serializable
+class OgImage(
+    val url: String,
 )
 
 @Serializable

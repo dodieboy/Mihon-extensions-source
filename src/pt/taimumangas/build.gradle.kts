@@ -8,7 +8,6 @@ keiyoushi {
     name = "TaimuMangas"
     versionCode = 2
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.4"
 
     source {
         name = "Taimu Mangas"

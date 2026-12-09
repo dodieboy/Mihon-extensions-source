@@ -2,19 +2,22 @@ package eu.kanade.tachiyomi.extension.en.mangabay
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstance
 import keiyoushi.utils.firstInstanceOrNull
+import keiyoushi.utils.md5
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.ratingStars
 import keiyoushi.utils.toJsonElement
 import kotlinx.serialization.json.JsonElement
 import okhttp3.FormBody
@@ -24,7 +27,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import org.jsoup.nodes.Document
-import java.security.MessageDigest
 
 @Source
 abstract class Mangabay : KeiSource() {
@@ -71,15 +73,15 @@ abstract class Mangabay : KeiSource() {
         set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8")
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortFilter(SortFilter.POPULAR_STATE)))
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortFilter(SortFilter.POPULAR_STATE)))
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortFilter(SortFilter.LATEST_STATE)))
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortFilter(SortFilter.LATEST_STATE)))
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.host != baseUrl.toHttpUrl().host && url.host != LEGACY_HOST) return null
         if (!MANGA_PATH_REGEX.matches(url.encodedPath)) return null
         val manga = SManga.create().apply { setUrlWithoutDomain(url.encodedPath) }
-        return fetchMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
     }
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
@@ -95,7 +97,7 @@ abstract class Mangabay : KeiSource() {
                     }
                 }
                 .build()
-            return parseMangaList(client.get(url))
+            return parseMangaList(client.get(url, Fetch.DOCUMENT))
         }
 
         val urlBuilder = baseUrl.toHttpUrl().newBuilder()
@@ -117,7 +119,7 @@ abstract class Mangabay : KeiSource() {
 
         val sort = filters.firstInstance<SortFilter>()
         if (sort.getSort().isEmpty()) {
-            return parseMangaList(client.get(url))
+            return parseMangaList(client.get(url, Fetch.DOCUMENT))
         }
 
         val form = FormBody.Builder()
@@ -133,7 +135,7 @@ abstract class Mangabay : KeiSource() {
                 }
             }
             .build()
-        return parseMangaList(client.post(url, form))
+        return parseMangaList(client.post(url, Fetch.DOCUMENT, form))
     }
 
     private fun parseMangaList(response: Response): MangasPage {
@@ -146,7 +148,7 @@ abstract class Mangabay : KeiSource() {
                     img.absUrl("data-src").ifEmpty { img.absUrl("data-adult-src") }.ifEmpty { null }
                 }
                 val hdUrl = hdPosterUrl(url)
-                thumbnail_url = when {
+                thumbnailUrl = when {
                     hdUrl == null -> miniUrl
                     miniUrl == null -> hdUrl
                     else -> "$hdUrl#$FALLBACK_PREFIX$miniUrl"
@@ -158,13 +160,13 @@ abstract class Mangabay : KeiSource() {
         return MangasPage(entries, hasNextPage)
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(getMangaUrl(manga)).asJsoup()
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
         return SMangaUpdate(
             manga = mangaDetailsParse(document).apply { url = manga.url },
             chapters = extractData(document)?.parseAs<ChapterListDto>()?.toSChapterList().orEmpty(),
@@ -173,7 +175,7 @@ abstract class Mangabay : KeiSource() {
 
     private fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
         title = document.selectFirst("article.page header.page__header h1")!!.text()
-        thumbnail_url = document.selectFirst("div.page__poster img")?.absUrl("src")
+        thumbnailUrl = document.selectFirst("div.page__poster img")?.absUrl("src")
 
         val altTitles = document.selectFirst("header.page__header > .page__alt")
             ?.text()
@@ -182,10 +184,19 @@ abstract class Mangabay : KeiSource() {
             ?.filter { it.isNotEmpty() }
             .orEmpty()
         val pageText = document.selectFirst("div.page__desc-text")?.text()
+        val score = document.selectFirst(".page__score-display .page__score-val")?.text()
+        val votes = document.selectFirst(".page__score-display [data-vote-num-id]")?.text()?.toIntOrNull()
         description = buildString {
-            if (pageText != null) append(pageText)
+            val rating = score?.toDoubleOrNull()
+            if (rating != null && votes != null && votes > 0) {
+                append("${ratingStars(rating, max = 5)} $score · $votes ratings")
+            }
+            if (pageText != null) {
+                if (isNotEmpty()) append("\n\n")
+                append(pageText)
+            }
             if (altTitles.isNotEmpty()) {
-                if (pageText != null) append("\n\n")
+                if (isNotEmpty()) append("\n\n")
                 append("Alternative titles:")
                 altTitles.forEach { append("\n- ").append(it) }
             }
@@ -207,11 +218,11 @@ abstract class Mangabay : KeiSource() {
         genre = (listOfNotNull(type) + tagGenres).joinToString()
 
         status = when (document.infoValue("Status")?.lowercase()) {
-            "ongoing" -> SManga.ONGOING
-            "completed", "finished" -> SManga.COMPLETED
-            "hiatus" -> SManga.ON_HIATUS
-            "cancelled", "canceled" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed", "finished" -> SManga.Status.COMPLETED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            "cancelled", "canceled" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
     }
 
@@ -219,21 +230,22 @@ abstract class Mangabay : KeiSource() {
 
     override val supportsRelatedMangas get() = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
-        val document = client.get(getMangaUrl(manga)).asJsoup()
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
         return document.select("section.sect--hot > .sect__content > a.poster").map { element ->
             SManga.create().apply {
                 setUrlWithoutDomain(element.absUrl("href"))
                 title = element.selectFirst(".poster__title")!!.text()
-                thumbnail_url = element.selectFirst("img")?.absUrl("data-src")
+                thumbnailUrl = element.selectFirst("img")?.absUrl("data-src")
             }
         }
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get(getChapterUrl(chapter)).asJsoup()
+        val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
+        if (document.selectFirst(".gate") != null) throw Exception("This chapter is stuck on the site's age screen, try again later")
         val data = extractData(document)?.parseAs<PageListDto>() ?: return emptyList()
-        return data.images.mapIndexed { idx, img ->
+        return data.images.take(data.pages).mapIndexed { idx, img ->
             val imageUrl = if (img.startsWith("http")) img.trim() else baseUrl + img.trim()
             Page(idx, imageUrl = imageUrl)
         }
@@ -244,7 +256,7 @@ abstract class Mangabay : KeiSource() {
             ?: return null
         return script
             .substringAfter("window.__DATA__ = ")
-            .substringBefore(";window.")
+            .substringBefore(";if(")
             .trim()
             .removeSuffix(";")
             .trim()
@@ -253,7 +265,7 @@ abstract class Mangabay : KeiSource() {
     override val supportsFilterFetching get() = true
 
     override suspend fun fetchFilterData(): JsonElement {
-        val script = client.get("$baseUrl/comix/").asJsoup()
+        val script = client.get("$baseUrl/comix/", Fetch.DOCUMENT).asJsoup()
             .selectFirst("script:containsData(window.__XFILTER__)")!!.data()
         return script
             .substringAfter("window.__XFILTER__ = ")
@@ -277,8 +289,7 @@ abstract class Mangabay : KeiSource() {
 
     private fun hdPosterUrl(mangaUrl: String): String? {
         val slug = MANGA_PATH_REGEX.matchEntire(mangaUrl)?.groupValues?.get(1) ?: return null
-        val firstByte = MessageDigest.getInstance("MD5").digest(slug.toByteArray())[0].toInt() and 0xff
-        val prefix = "%02x".format(firstByte)
+        val prefix = slug.md5().toHexString().take(2)
         return "$baseUrl/uploads/posts/poster/$prefix/$slug.jpg"
     }
 

@@ -6,13 +6,17 @@ plugins {
 
 keiyoushi {
     name = "Kodoku Studio"
-    versionCode = 0
-    contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
-    theme = "madara"
+    versionCode = 58
+    contentWarning = ContentWarning.MIXED
 
     source {
         lang = "all"
-        baseUrl = "https://kodokustudio.com"
+        baseUrl = "https://kodokueasyaccess.com"
+        versionId = 2
+    }
+
+    deeplink {
+        path("/manhwa/..*")
+        path("/read/..*")
     }
 }

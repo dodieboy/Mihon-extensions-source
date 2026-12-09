@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "NovelCool"
-    versionCode = 0
+    versionCode = 2
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     val subdomains = mapOf(
         "en" to "www",
@@ -24,5 +23,9 @@ keiyoushi {
             lang = langCode
             baseUrl = "https://$sub.novelcool.com"
         }
+    }
+
+    deeplink {
+        path("/novel/..*")
     }
 }

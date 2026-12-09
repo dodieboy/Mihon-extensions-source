@@ -1,14 +1,15 @@
 package eu.kanade.tachiyomi.extension.en.mangabolt
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.parseAs
 import kotlinx.serialization.SerialName
@@ -19,7 +20,7 @@ import java.net.URLEncoder
 abstract class MangaBolt : KeiSource() {
 
     // Popular
-    override suspend fun getPopularManga(page: Int): MangasPage = getMangaList(page, "")
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getMangaList(page, "")
 
     // The site 301s any path without a trailing slash by appending "/" to the whole URL, so a
     // throwaway "_=/" parameter keeps the real query parameters intact.
@@ -33,12 +34,12 @@ abstract class MangaBolt : KeiSource() {
             .set("X-Requested-With", "XMLHttpRequest")
             .set("Accept", "application/json")
             .build()
-        val data = client.get(url, apiHeaders).parseAs<MangaListDto>()
+        val data = client.get(url, apiHeaders, Fetch.XHR).parseAs<MangaListDto>()
         val mangas = data.mangas.map {
             SManga.create().apply {
                 this.url = "/manga/${it.slug}/"
                 title = it.name
-                thumbnail_url = it.imageUrl
+                thumbnailUrl = it.imageUrl
             }
         }
         return MangasPage(mangas, data.nextPageUrl != null)
@@ -58,8 +59,8 @@ abstract class MangaBolt : KeiSource() {
     )
 
     // Latest
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
-        val document = client.get("$baseUrl/latest").asJsoup()
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
+        val document = client.get("$baseUrl/latest", Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("div.bg-bg-secondary:has(a[href*=/chapter/])").asSequence().mapNotNull { element ->
             val link = element.selectFirst("a[href*=/chapter/]")?.attr("href") ?: return@mapNotNull null
 
@@ -70,7 +71,7 @@ abstract class MangaBolt : KeiSource() {
                 url = "/manga/$slug/"
                 title = element.select(".font-bold").text().substringBefore("Chapter").trim()
                 if (title.isEmpty()) return@mapNotNull null
-                thumbnail_url = element.selectFirst("img")?.attr("abs:src")
+                thumbnailUrl = element.selectFirst("img")?.attr("abs:src")
             }
         }.distinctBy { it.url }.toList()
 
@@ -81,18 +82,18 @@ abstract class MangaBolt : KeiSource() {
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = getMangaList(page, query.trim())
 
     // Details & Chapters
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(getMangaUrl(manga)).asJsoup()
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
 
         manga.apply {
             title = document.selectFirst("#main-content h1")?.text()?.trim()?.takeIf { it.isNotEmpty() } ?: throw Exception("Missing title")
             description = document.select("div.bg-bg-secondary div.px-6 div.flex-col div.text-text-muted").text().trim()
-            thumbnail_url = document.selectFirst("div.flex img")?.attr("abs:src")
+            thumbnailUrl = document.selectFirst("div.flex img")?.attr("abs:src")
         }
 
         val chapterList = document.select("div.w-full div.bg-bg-secondary:has(div.grid)").mapNotNull { element ->
@@ -114,7 +115,7 @@ abstract class MangaBolt : KeiSource() {
     override fun getChapterUrl(chapter: SChapter): String = chapter.url
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get(getChapterUrl(chapter)).asJsoup()
+        val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
         return document.select(".js-pages-container img.js-page").asSequence()
             .filter { !it.parents().any { parent -> parent.tagName() == "noscript" } }
             .map { img ->

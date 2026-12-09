@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "SpyFakku"
-    versionCode = 0
+    versionCode = 2
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         lang = "en"
@@ -19,5 +18,9 @@ keiyoushi {
                 "https://fakkuonion.airdns.org:4096",
             )
         }
+    }
+
+    deeplink {
+        path("/g/..*")
     }
 }

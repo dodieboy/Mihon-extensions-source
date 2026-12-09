@@ -6,13 +6,16 @@ plugins {
 
 keiyoushi {
     name = "MangoLibreria"
-    versionCode = 2
+    versionCode = 6
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.4"
 
     source {
         lang = "es"
-        baseUrl = "https://mangolibreria.com"
+        baseUrl = "https://lectorfenix.com"
         versionId = 2
+
+        deeplink {
+            path("/comics/..*")
+        }
     }
 }

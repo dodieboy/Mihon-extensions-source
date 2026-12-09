@@ -28,14 +28,14 @@ abstract class TriStateGroupFilter<T>(
 class SortFilter :
     Filter.Sort(
         "Sort By",
-        arrayOf("Latest Updated", "Most Viewed", "Top Rated", "Recently Added", "Title"),
+        arrayOf("Relevance", "Latest Updated", "Most Viewed", "Top Rated", "Recently Added", "Title"),
         Selection(0, false),
     ) {
-    val sortBy get() = SORT_BY[state?.index ?: 0]
+    val sortBy: String? get() = SORT_BY[state?.index ?: 0]
     val sortOrder get() = if (state?.ascending == true) "asc" else "desc"
 
     companion object {
-        private val SORT_BY = arrayOf("lastupdate", "views", "rating", "created_at", "name")
+        private val SORT_BY = arrayOf(null, "lastupdate", "views", "rating", "created_at", "name")
     }
 }
 
@@ -50,6 +50,34 @@ class TypeFilter :
             "Comics" to "comics",
         ),
     )
+
+// The API matches a single code as the site stores it, e.g. "cn" rather than "zh" for most Chinese titles.
+class OriginalLanguageFilter :
+    SelectFilter<String>(
+        "Original Language",
+        options = listOf(
+            "All" to "",
+            "Japanese" to "ja",
+            "Korean" to "ko",
+            "Chinese" to "cn",
+            "English" to "en",
+            "Filipino" to "tl",
+            "French" to "fr",
+            "German" to "de",
+            "Indonesian" to "id",
+            "Italian" to "it",
+            "Malay" to "ms",
+            "Polish" to "pl",
+            "Portuguese (BR)" to "pt-br",
+            "Russian" to "ru",
+            "Spanish" to "es",
+            "Swedish" to "sv",
+            "Thai" to "th",
+            "Vietnamese" to "vi",
+        ),
+    )
+
+class TranslatedLanguageFilter : Filter.CheckBox("Only titles with chapters in this language", true)
 
 class DemographicFilter :
     SelectFilter<String>(

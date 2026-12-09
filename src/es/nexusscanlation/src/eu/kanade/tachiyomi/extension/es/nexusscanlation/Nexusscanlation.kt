@@ -2,15 +2,16 @@ package eu.kanade.tachiyomi.extension.es.nexusscanlation
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.json.JsonElement
@@ -35,9 +36,6 @@ abstract class Nexusscanlation : KeiSource() {
     private val apiHeaders: Headers
         get() = headers.newBuilder()
             .add("Accept", "application/json, text/plain, */*")
-            .add("sec-fetch-dest", "empty")
-            .add("sec-fetch-mode", "cors")
-            .add("sec-fetch-site", "same-site")
             .build()
 
     // ======================= Manga URLs ===================================
@@ -51,27 +49,27 @@ abstract class Nexusscanlation : KeiSource() {
 
     // ======================= Popular ======================================
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val url = apiBaseUrl.toHttpUrl().newBuilder()
             .addPathSegment("catalog")
             .addQueryParameter("page", page.toString())
             .addQueryParameter("orden", "popular")
             .build()
 
-        val root = client.get(url, apiHeaders).parseAs<CatalogResponseDto>()
+        val root = client.get(url, apiHeaders, Fetch.XHR).parseAs<CatalogResponseDto>()
         return MangasPage(root.data.orEmpty().mapNotNull(::catalogToManga), root.meta?.hasNext ?: false)
     }
 
     // ======================= Latest =======================================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val url = apiBaseUrl.toHttpUrl().newBuilder()
             .addPathSegment("public")
             .addPathSegment("landing")
             .addQueryParameter("page", page.toString())
             .build()
 
-        val root = client.get(url, apiHeaders).parseAs<LandingResponseDto>()
+        val root = client.get(url, apiHeaders, Fetch.XHR).parseAs<LandingResponseDto>()
         val mangaList = root.latestUpdates.orEmpty()
             .distinctBy { it.serieSlug }
             .mapNotNull(::landingToManga)
@@ -88,7 +86,7 @@ abstract class Nexusscanlation : KeiSource() {
                 .addQueryParameter("q", query)
                 .addQueryParameter("page", page.toString())
                 .build()
-            val root = client.get(url, apiHeaders).parseAs<CatalogResponseDto>()
+            val root = client.get(url, apiHeaders, Fetch.XHR).parseAs<CatalogResponseDto>()
             return MangasPage(root.data.orEmpty().mapNotNull(::catalogToManga), root.meta?.hasNext ?: false)
         }
 
@@ -120,7 +118,7 @@ abstract class Nexusscanlation : KeiSource() {
             }
         }
 
-        val root = client.get(urlBuilder.build(), apiHeaders).parseAs<CatalogResponseDto>()
+        val root = client.get(urlBuilder.build(), apiHeaders, Fetch.XHR).parseAs<CatalogResponseDto>()
         return MangasPage(root.data.orEmpty().mapNotNull(::catalogToManga), root.meta?.hasNext ?: false)
     }
 
@@ -128,7 +126,7 @@ abstract class Nexusscanlation : KeiSource() {
 
     override val supportsFilterFetching get() = true
 
-    override suspend fun fetchFilterData(): JsonElement = client.get("$apiBaseUrl/catalog/genres?has_series=true", apiHeaders).parseAs()
+    override suspend fun fetchFilterData(): JsonElement = client.get("$apiBaseUrl/catalog/genres?has_series=true", apiHeaders, Fetch.XHR).parseAs()
 
     override fun getFilterList(data: JsonElement?): FilterList {
         val filters = mutableListOf<Filter<*>>(
@@ -156,20 +154,20 @@ abstract class Nexusscanlation : KeiSource() {
         val slug = segments[1].takeIf { it.isNotBlank() } ?: return null
 
         val apiUrl = "$apiBaseUrl/series/$slug".toHttpUrl()
-        val payload = client.get(apiUrl, apiHeaders).parseAs<SeriesPayloadDto>()
+        val payload = client.get(apiUrl, apiHeaders, Fetch.XHR).parseAs<SeriesPayloadDto>()
         return seriesToManga(payload.serie)
     }
 
     // ======================= Details and Chapters =========================
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
         val url = "$apiBaseUrl/series/${manga.url}".toHttpUrl()
-        val payload = client.get(url, apiHeaders).parseAs<SeriesPayloadDto>()
+        val payload = client.get(url, apiHeaders, Fetch.XHR).parseAs<SeriesPayloadDto>()
 
         val series = seriesToManga(payload.serie)
         val seriesSlug = payload.serie.slug
@@ -190,8 +188,11 @@ abstract class Nexusscanlation : KeiSource() {
             .addPathSegment(chapterSlug)
             .build()
 
-        val response = client.get(url, apiHeaders)
-        val body = response.body.string()
+        // Scramble seeds and page keys are only handed out when the reader sends a public key.
+        val ecies = Ecies()
+        val headers = apiHeaders.newBuilder().add("X-Rs", ecies.publicKey).build()
+
+        val body = client.get(url, headers, Fetch.XHR).body.string()
 
         val chapterPagesDto = runCatching { body.parseAs<ChapterPagesWrapperDto>().data }
             .getOrNull()
@@ -202,23 +203,21 @@ abstract class Nexusscanlation : KeiSource() {
             throw IOException("Premium chapter. Not available.")
         }
 
-        return chapterPagesDto.paginas.orEmpty().mapIndexed { index, page ->
-            val imageUrl = buildString {
-                append(page.url)
-                page.scrambledData?.let {
-                    append("#scramble=")
-                    append(it.columns)
-                    append(',')
-                    append(it.rows)
-                    append(',')
-                    append(it.seed)
-                    append(',')
-                    append(it.version)
-                }
-            }
+        val keys = chapterPagesDto.r?.let(ecies::unwrap)
 
-            Page(index, imageUrl = imageUrl)
+        return chapterPagesDto.paginas.orEmpty().mapIndexed { index, page ->
+            Page(index, imageUrl = page.url + page.scrambleFragment(keys))
         }
+    }
+
+    // `#scramble=<cols>,<rows>,<seed>,<version>,<pageKey>`; empty for unprotected pages.
+    private fun PageEntryDto.scrambleFragment(keys: UnwrappedKeysDto?): String {
+        val scramble = scrambledData
+        val pageKey = keys?.k?.get(orden.toString())
+        if (scramble == null && pageKey == null) return ""
+
+        val seed = keys?.s?.get(orden.toString()) ?: 0L
+        return "#scramble=${scramble?.columns ?: 0},${scramble?.rows ?: 0},$seed,${scramble?.version ?: 1},${pageKey.orEmpty()}"
     }
 
     // ======================= Helpers =======================================
@@ -228,7 +227,7 @@ abstract class Nexusscanlation : KeiSource() {
         return SManga.create().apply {
             url = item.slug
             title = item.titulo
-            thumbnail_url = resolveCoverUrl(item.portadaUrl, item.id)
+            thumbnailUrl = resolveCoverUrl(item.portadaUrl, item.id)
         }
     }
 
@@ -237,7 +236,7 @@ abstract class Nexusscanlation : KeiSource() {
         return SManga.create().apply {
             url = item.serieSlug
             title = item.serieTitulo
-            thumbnail_url = resolveCoverUrl(item.portadaUrl, item.serieId)
+            thumbnailUrl = resolveCoverUrl(item.portadaUrl, item.serieId)
         }
     }
 
@@ -261,26 +260,26 @@ abstract class Nexusscanlation : KeiSource() {
         return SChapter.create().apply {
             url = "$seriesSlug/${chapter.slug}"
             name = chapterName
-            chapter_number = chapter.numero
-            date_upload = Instant.tryParse(chapter.publishedAt)
+            this.chapterNumber = chapter.numero
+            dateUpload = Instant.tryParse(chapter.publishedAt)
         }
     }
 
     private fun seriesToManga(series: SeriesDto): SManga = SManga.create().apply {
         url = series.slug
         title = series.titulo
-        thumbnail_url = resolveCoverUrl(series.portadaUrl, series.id)
+        thumbnailUrl = resolveCoverUrl(series.portadaUrl, series.id)
         description = series.descripcion
         genre = series.generos
             ?.mapNotNull { it.nombre.takeIf { name -> name.isNotBlank() } }
             ?.joinToString()
 
         status = when (series.estado.lowercase(Locale.ROOT)) {
-            "en_emision" -> SManga.ONGOING
-            "finalizado" -> SManga.COMPLETED
-            "pausado" -> SManga.ON_HIATUS
-            "cancelado" -> SManga.CANCELLED
-            else -> SManga.UNKNOWN
+            "en_emision" -> SManga.Status.ONGOING
+            "finalizado" -> SManga.Status.COMPLETED
+            "pausado" -> SManga.Status.ON_HIATUS
+            "cancelado" -> SManga.Status.CANCELLED
+            else -> SManga.Status.UNKNOWN
         }
 
         val credits = series.autores.orEmpty().mapNotNull { credit ->

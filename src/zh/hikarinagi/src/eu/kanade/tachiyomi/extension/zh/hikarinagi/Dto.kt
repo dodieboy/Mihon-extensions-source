@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.zh.hikarinagi
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.getObject
 import keiyoushi.utils.getString
 import keiyoushi.utils.getStringOrNull
@@ -52,15 +52,15 @@ class MangaItem(
         title = nameCn ?: name
         author = people?.getOrDefault("ORIGINAL_CREATOR", people["AUTHOR"])
         artist = people?.get("ART")
-        thumbnail_url = covers.firstOrNull()?.obj?.getObject("media")?.getString("src")?.let {
+        thumbnailUrl = covers.firstOrNull()?.obj?.getObject("media")?.getString("src")?.let {
             if (it.startsWith("http")) it else "${Hikarinagi.IMAGE_BASR_URL}/$it"
         }
         description = summary
         genre = tags?.joinToString()
         status = when (serialStatus) {
-            "SERIALIZING" -> SManga.ONGOING
-            "FINISHED" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "SERIALIZING" -> SManga.Status.ONGOING
+            "FINISHED" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
         memo = buildJsonObject { put("updateAt", Instant.tryParse(latestChapterAt)) }
     }
@@ -69,18 +69,15 @@ class MangaItem(
 @Serializable
 class ChapterItem(
     val id: Int,
-    val name: String,
-    @SerialName("page_count") val size: Int,
-    // @SerialName("chapter_type") val chapterType: String, // SERIALIZATION - 连载 | EXTRA - 番外
-    // @SerialName("chapter_number") val chapterNumber: String?,
-    // @SerialName("volume_number") val volumeNumber: String?,
-    // val readable: Boolean,
+    val title: String? = null,
+    @SerialName("chapter_number") val number: String? = null,
+    @SerialName("page_count") val size: Int? = null,
 ) {
     fun toSChapter(cid: String, timestamp: Long) = SChapter.create().apply {
         url = id.toString()
-        name = this@ChapterItem.name
-        scanlator = "${size}P"
-        date_upload = timestamp
+        name = title?.takeIf(String::isNotBlank) ?: this@ChapterItem.number?.let { "第${it}话" }.orEmpty()
+        scanlator = size?.let { "${it}P" }
+        dateUpload = timestamp
         memo = buildJsonObject { put("cid", cid) }
     }
 }

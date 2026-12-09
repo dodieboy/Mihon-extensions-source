@@ -6,13 +6,17 @@ plugins {
 
 keiyoushi {
     name = "Asmodeus Scans"
-    versionCode = 3
-    contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
+    versionCode = 7
+    contentWarning = ContentWarning.MIXED
     theme = "keyoapp"
 
     source {
         lang = "en"
         baseUrl = "https://asmotoon.com"
+        versionId = 2
+    }
+
+    deeplink {
+        path("/..*")
     }
 }

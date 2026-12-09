@@ -1,18 +1,19 @@
 package eu.kanade.tachiyomi.extension.zh.iqiyi
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.utils.md5
 import keiyoushi.utils.parseAs
 import okhttp3.HttpUrl
 import okhttp3.Response
-import java.security.MessageDigest
 
 @Source
 abstract class Iqiyi : KeiSource() {
@@ -23,7 +24,7 @@ abstract class Iqiyi : KeiSource() {
 
     // Popular
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val mangas = api("/views/1.0/classify/popularity_list", "type" to "1", "pageSize" to "100", "pageNo" to "1")
             .parseAs<ApiResponse<PopularityListDto>>().data.popularityList
             .map { it.toSManga() }
@@ -32,7 +33,7 @@ abstract class Iqiyi : KeiSource() {
 
     // Latest
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = throw UnsupportedOperationException()
+    override suspend fun getLatestMangaList(page: Int): MangasPage = throw UnsupportedOperationException()
 
     // Search
 
@@ -48,7 +49,7 @@ abstract class Iqiyi : KeiSource() {
 
     override fun getMangaUrl(manga: SManga) = "$baseUrl/detail/${manga.comicId()}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -87,10 +88,8 @@ abstract class Iqiyi : KeiSource() {
             .addQueryParameter("agentType", "115")
             .build()
         // Same request signature as the H5 site: md5(path + query + key)
-        val sign = MessageDigest.getInstance("MD5")
-            .digest((url.encodedPath + url.encodedQuery + API_KEY).toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        return client.get(url, headersBuilder().set("md5", sign).build())
+        val sign = (url.encodedPath + url.encodedQuery + API_KEY).md5().toHexString()
+        return client.get(url, headersBuilder().set("md5", sign).build(), Fetch.XHR)
     }
 
     companion object {

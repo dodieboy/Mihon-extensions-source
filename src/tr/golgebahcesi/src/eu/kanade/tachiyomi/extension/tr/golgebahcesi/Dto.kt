@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.extension.tr.golgebahcesi
 
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -9,6 +9,7 @@ class SeriesDto(
     val title: String,
     val description: String? = null,
     val coverImage: String? = null,
+    val cover: String? = null,
     val type: String? = null,
     val status: String? = null,
     val genres: List<String> = emptyList(),
@@ -18,20 +19,19 @@ class SeriesDto(
     fun toSManga(): SManga = SManga.create().apply {
         url = slug
         title = this@SeriesDto.title
-        thumbnail_url = coverImage
+        thumbnailUrl = coverImage ?: cover
         author = this@SeriesDto.author?.takeIf { it.isNotBlank() }
         artist = this@SeriesDto.artist?.takeIf { it.isNotBlank() }
         status = parseStatus(this@SeriesDto.status)
         genre = buildGenre(this@SeriesDto.genres, this@SeriesDto.type)
         description = this@SeriesDto.description
-        initialized = true
     }
 
-    private fun parseStatus(status: String?): Int = when (status) {
-        "ONGOING" -> SManga.ONGOING
-        "COMPLETED" -> SManga.COMPLETED
-        "HIATUS" -> SManga.ON_HIATUS
-        else -> SManga.UNKNOWN
+    private fun parseStatus(status: String?): SManga.Status = when (status) {
+        "ONGOING" -> SManga.Status.ONGOING
+        "COMPLETED" -> SManga.Status.COMPLETED
+        "HIATUS" -> SManga.Status.ON_HIATUS
+        else -> SManga.Status.UNKNOWN
     }
 
     private fun buildGenre(genres: List<String>, type: String?): String {
@@ -66,6 +66,8 @@ class ChapterDto(
     val title: String,
     val slug: String,
     val pages: List<PageDto>? = null,
+    val deliverySystem: String,
+    val isLocked: Boolean,
     val releaseDate: String? = null,
     val createdAt: String? = null,
 )
@@ -74,4 +76,15 @@ class ChapterDto(
 class PageDto(
     val index: Int,
     val url: String,
+)
+
+@Serializable
+class Recommended(
+    val recommendations: List<SeriesDto>,
+)
+
+@Serializable
+class Genre(
+    val name: String,
+    val slug: String,
 )

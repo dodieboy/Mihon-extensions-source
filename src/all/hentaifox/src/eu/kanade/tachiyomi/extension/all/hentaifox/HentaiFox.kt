@@ -6,10 +6,12 @@ import eu.kanade.tachiyomi.multisrc.galleryadults.imgAttr
 import eu.kanade.tachiyomi.multisrc.galleryadults.toDate
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.SManga
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.post
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import kotlinx.serialization.json.JsonElement
@@ -140,6 +142,7 @@ abstract class HentaiFox : GalleryAdults() {
         return client.post(
             url,
             xhrHeaders,
+            Fetch.XHR,
             FormBody.Builder()
                 .add("type", category)
                 .build(),
@@ -163,7 +166,7 @@ abstract class HentaiFox : GalleryAdults() {
                     SManga.create().apply {
                         title = it.title
                         setUrlWithoutDomain(it.url)
-                        thumbnail_url = it.thumbnail
+                        thumbnailUrl = it.thumbnail
                     }
                 }
 
@@ -171,6 +174,12 @@ abstract class HentaiFox : GalleryAdults() {
         } else {
             return super.parseSearchManga(response)
         }
+    }
+
+    override fun getChapterUrl(chapter: SChapter): String {
+        if (!chapter.url.startsWith("http")) return super.getChapterUrl(chapter)
+        val id = chapter.url.substringBefore('#').trimEnd('/').substringAfterLast('/')
+        return "$baseUrl/$idPrefixUri/$id/"
     }
 
     override fun getSortOrderURIs(): List<Pair<String, String>> = super.getSortOrderURIs() + sidebarCategoriesFilterStateMap.toList()

@@ -4,19 +4,21 @@ import android.annotation.SuppressLint
 import android.webkit.WebResourceResponse
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
-import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.lib.i18n.Intl
+import keiyoushi.network.DEFAULT_CACHE_CONTROL
+import keiyoushi.network.Fetch
+import keiyoushi.network.fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.WebViewTimeoutException
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.getPreferences
@@ -29,6 +31,7 @@ import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -58,9 +61,9 @@ abstract class Comikey :
 
     private val preferences = getPreferences()
 
-    override suspend fun getPopularManga(page: Int) = parsePopularManga(client.get("$baseUrl/comics/?order=-views&page=$page"))
+    override suspend fun getPopularMangaList(page: Int) = parsePopularManga(client.get("$baseUrl/comics/?order=-views&page=$page", Fetch.DOCUMENT))
 
-    override suspend fun getLatestUpdates(page: Int) = parsePopularManga(client.get("$baseUrl/comics/?page=$page"))
+    override suspend fun getLatestMangaList(page: Int) = parsePopularManga(client.get("$baseUrl/comics/?page=$page", Fetch.DOCUMENT))
 
     private fun parsePopularManga(response: Response): MangasPage {
         val document = response.asJsoup()
@@ -74,7 +77,7 @@ abstract class Comikey :
         val segments = url.pathSegments
         if (segments.size < 3) return null
         val slug = "${segments[1]}/${segments[2]}"
-        return parseMangaDetails(client.get("$baseUrl/comics/$slug").asJsoup())
+        return parseMangaDetails(client.get("$baseUrl/comics/$slug", Fetch.DOCUMENT).asJsoup())
     }
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
@@ -92,7 +95,7 @@ abstract class Comikey :
                 .forEach { it.addToUri(this) }
         }.build()
 
-        return parsePopularManga(client.get(url))
+        return parsePopularManga(client.get(url, Fetch.DOCUMENT))
     }
 
     private fun searchMangaFromElement(element: Element) = SManga.create().apply {
@@ -107,16 +110,16 @@ abstract class Comikey :
             append(element.select("div.desc p").text())
         }
         genre = element.select("ul.category-listing li a").joinToString { it.text() }
-        thumbnail_url = element.selectFirst("div.image picture img")?.attr("abs:src")
+        thumbnailUrl = element.selectFirst("div.image picture img")?.attr("abs:src")
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(getMangaUrl(manga)).asJsoup()
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
 
         return SMangaUpdate(
             manga = parseMangaDetails(document),
@@ -138,23 +141,23 @@ abstract class Comikey :
                 append("\"\n\n")
                 append(data.description)
             }
-            thumbnail_url = "$baseUrl${data.fullCover}"
+            thumbnailUrl = "$baseUrl${data.fullCover}"
             status = when (data.updateStatus) {
                 // HACK: Comikey Brasil
                 0 -> when {
-                    data.updateText.startsWith("toda", true) -> SManga.ONGOING
-                    listOf("em pausa", "hiato").any { data.updateText.startsWith(it, true) } -> SManga.ON_HIATUS
-                    else -> SManga.UNKNOWN
+                    data.updateText.startsWith("toda", true) -> SManga.Status.ONGOING
+                    listOf("em pausa", "hiato").any { data.updateText.startsWith(it, true) } -> SManga.Status.ON_HIATUS
+                    else -> SManga.Status.UNKNOWN
                 }
 
-                1 -> SManga.COMPLETED
+                1 -> SManga.Status.COMPLETED
 
-                3 -> SManga.ON_HIATUS
+                3 -> SManga.Status.ON_HIATUS
 
-                in 4..14 -> SManga.ONGOING
+                in 4..14 -> SManga.Status.ONGOING
 
                 // daily, weekly, bi-weekly, monthly, every day of the week
-                else -> SManga.UNKNOWN
+                else -> SManga.Status.UNKNOWN
             }
             genre = buildList(data.tags.size + 1) {
                 addAll(data.tags.map { it.name })
@@ -194,7 +197,7 @@ abstract class Comikey :
             gundamToken?.let { addQueryParameter("token", gundamToken) }
         }.build()
 
-        val data = client.get(chapterUrl).parseAs<ComikeyEpisodeListResponse>()
+        val data = client.get(chapterUrl, Fetch.XHR).parseAs<ComikeyEpisodeListResponse>()
         val currentTime = System.currentTimeMillis()
 
         return data.episodes
@@ -210,18 +213,18 @@ abstract class Comikey :
                             append(it.subtitle)
                         }
                     }
-                    chapter_number = it.number
-                    date_upload = Instant.tryParse(it.releasedAt)
+                    chapterNumber = it.number
+                    dateUpload = Instant.tryParse(it.releasedAt)
                 }
             }
-            .filter { it.date_upload <= currentTime }
+            .filter { it.dateUpload <= currentTime }
             .reversed()
     }
 
     override val supportsRelatedMangas = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
-        val doc = client.get(getMangaUrl(manga)).asJsoup()
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
+        val doc = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
 
         return doc.select("div.similar-series li").mapNotNull {
             val a = it.selectFirst("a") ?: return@mapNotNull null
@@ -229,7 +232,7 @@ abstract class Comikey :
             SManga.create().apply {
                 setUrlWithoutDomain(a.attr("abs:href"))
                 title = a.attr("title").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                thumbnail_url = it.selectFirst("img")?.absUrl("src")
+                thumbnailUrl = it.selectFirst("img")?.absUrl("src")
             }
         }
     }
@@ -249,7 +252,7 @@ abstract class Comikey :
                     javaScriptEnabled = true
                     domStorageEnabled = true
 
-                    jsBridge(interfaceName) { message ->
+                    webMessageBridge(interfaceName, setOf(baseUrl)) { message ->
                         resolve(message.parseAs<Payload>())
                     }
 
@@ -262,27 +265,35 @@ abstract class Comikey :
                     // In order to avoid requesting again later, we intercept it here.
                     interceptRequest { request ->
                         val url = request.url
-                        if (url.host?.matches(RELAY_HOST_REGEX) == true || url.path?.endsWith("/manifest") == true) {
-                            val requestHeaders = headers.newBuilder().apply {
-                                request.requestHeaders.entries.forEach {
-                                    set(it.key, it.value)
-                                }
-                                removeAll("X-Requested-With")
-                            }.build()
-
-                            val response = client.newCall(GET(url.toString(), requestHeaders)).execute()
-                            manifestRedirect = response.request.url
-
-                            WebResourceResponse(
-                                response.headers["Content-Type"] ?: "application/divina+json+vnd.e4p.drm",
-                                null,
-                                response.code,
-                                "OK",
-                                response.headers.toMap(),
-                                response.body.byteStream(),
-                            )
+                        if (url.host?.matches(RELAY_HOST_REGEX) != true || url.path?.endsWith("/manifest") != true) {
+                            return@interceptRequest null
                         }
-                        null
+
+                        val requestHeaders = headers.newBuilder().apply {
+                            request.requestHeaders.entries.forEach {
+                                set(it.key, it.value)
+                            }
+                            removeAll("X-Requested-With")
+                        }.build()
+
+                        val response = client.newCall(
+                            Request.Builder()
+                                .url(url.toString())
+                                .headers(requestHeaders)
+                                .cacheControl(DEFAULT_CACHE_CONTROL)
+                                .fetch(Fetch.XHR)
+                                .build(),
+                        ).execute()
+                        manifestRedirect = response.request.url
+
+                        WebResourceResponse(
+                            response.headers["Content-Type"] ?: "application/divina+json+vnd.e4p.drm",
+                            null,
+                            response.code,
+                            "OK",
+                            response.headers.toMap(),
+                            response.body.byteStream(),
+                        )
                     }
 
                     loadUrl(
@@ -311,9 +322,14 @@ abstract class Comikey :
                 .filter { it.type == "image/webp" }
                 .maxBy { it.dimension(isWebtoon) }
 
-            val url = manifestUrl.resolve(image.href)!!.newBuilder()
-                .encodedQuery(manifestUrl.encodedQuery)
-                .addQueryParameter("act", payload.act)
+            val imageUrl = manifestUrl.resolve(image.href)!!
+            val url = imageUrl.newBuilder()
+                .encodedQuery(imageUrl.encodedQuery ?: manifestUrl.encodedQuery)
+                .apply {
+                    if (imageUrl.queryParameter("act") == null) {
+                        addQueryParameter("act", payload.act)
+                    }
+                }
                 .build()
 
             Page(i, imageUrl = url.toString())
@@ -369,14 +385,14 @@ abstract class Comikey :
     private fun webviewScript(interfaceName: String, intl: Intl) = """
         document.addEventListener("DOMContentLoaded", (e) => {
             if (document.querySelector("#unlock-full")) {
-                $interfaceName.post(JSON.stringify({error: "${intl["error_locked_chapter_unlock_in_webview"]}"}));
+                $interfaceName.postMessage(JSON.stringify({error: "${intl["error_locked_chapter_unlock_in_webview"]}"}));
             }
         });
 
         document.addEventListener(
             "you-right-now:reeeeeee",
             async (e) => {
-                const postError = (error) => $interfaceName.post(JSON.stringify({ error }));
+                const postError = (error) => $interfaceName.postMessage(JSON.stringify({ error }));
                 try {
                     const db = await new Promise((resolve, reject) => {
                         const request = indexedDB.open("firebase-app-check-database");
@@ -406,7 +422,7 @@ abstract class Comikey :
                     });
 
                     const manifest = JSON.parse(document.querySelector("#lmao-init").textContent).manifest;
-                    $interfaceName.post(JSON.stringify({
+                    $interfaceName.postMessage(JSON.stringify({
                         manifestUrl: manifest,
                         act,
                         manifest: JSON.parse(await e.detail)

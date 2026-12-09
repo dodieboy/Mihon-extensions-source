@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.extension.ja.ynjn
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
@@ -54,9 +54,25 @@ class MangaDetails(
     fun toSManga(): SManga = SManga.create().apply {
         url = id.toString()
         title = name
-        thumbnail_url = imageUrl
+        thumbnailUrl = imageUrl
     }
 }
+
+@Serializable
+class LabelsResponse(
+    val data: LabelsData,
+)
+
+@Serializable
+class LabelsData(
+    val labels: List<Label>,
+)
+
+@Serializable
+class Label(
+    val id: Int,
+    val name: String,
+)
 
 @Serializable
 class TitleDetails(
@@ -65,7 +81,7 @@ class TitleDetails(
 
 @Serializable
 class TitleData(
-    val book: TitleBook,
+    val book: TitleBook?,
 )
 
 @Serializable
@@ -83,7 +99,7 @@ class TitleBook(
         author = this@TitleBook.author?.joinToString()
         description = summary
         genre = tags?.joinToString { it.value }
-        thumbnail_url = imageUrl
+        thumbnailUrl = imageUrl
     }
 }
 

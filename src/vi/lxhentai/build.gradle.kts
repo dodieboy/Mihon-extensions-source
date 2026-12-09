@@ -6,15 +6,14 @@ plugins {
 
 keiyoushi {
     name = "LXManga"
-    versionCode = 40
+    versionCode = 45
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         id = 6495630445796108150L
         lang = "vi"
         baseUrl {
-            custom("https://lxmanga.space")
+            custom("https://lxmanga.top")
         }
     }
 

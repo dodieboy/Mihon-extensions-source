@@ -6,14 +6,16 @@ plugins {
 
 keiyoushi {
     name = "Nemesis scans"
-    versionCode = 0
-    contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
-    theme = "mangathemesia"
+    versionCode = 2
+    contentWarning = ContentWarning.MIXED
 
     source {
         name = "Nemesisscans"
         lang = "tr"
         baseUrl = "https://nemesisscans.com"
+    }
+
+    deeplink {
+        path("/series/..*")
     }
 }

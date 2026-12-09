@@ -2,15 +2,18 @@ package eu.kanade.tachiyomi.extension.ar.stellarsaber
 
 import android.util.Base64
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.utils.aesDecryptWithPrependedIv
+import keiyoushi.utils.aesGcm
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.parseAs
 import okhttp3.FormBody
@@ -20,13 +23,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import okhttp3.ResponseBody.Companion.asResponseBody
-import okio.buffer
-import okio.cipherSource
 import org.jsoup.nodes.Document
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -40,14 +37,14 @@ abstract class StellarSaber : KeiSource() {
 
     // ------------------- Popular / Latest -------------------
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
-        val response = client.get("$baseUrl/manga/${page.pageNumber()}?sort=rating")
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
+        val response = client.get("$baseUrl/manga/${page.pageNumber()}?sort=rating", Fetch.DOCUMENT)
 
         return parseMangaListPage(response.asJsoup())
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
-        val response = client.get("$baseUrl/manga/${page.pageNumber()}?sort=latest")
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
+        val response = client.get("$baseUrl/manga/${page.pageNumber()}?sort=latest", Fetch.DOCUMENT)
 
         return parseMangaListPage(response.asJsoup())
     }
@@ -57,7 +54,7 @@ abstract class StellarSaber : KeiSource() {
             SManga.create().apply {
                 title = element.selectFirst(".card__title")!!.text()
                 setUrlWithoutDomain(element.select("a").first()!!.attr("href"))
-                thumbnail_url = element.select("img").attr("abs:src")
+                thumbnailUrl = element.select("img").attr("abs:src")
             }
         }
 
@@ -77,7 +74,7 @@ abstract class StellarSaber : KeiSource() {
 
         val manga = SManga.create().apply { setUrlWithoutDomain(url.toString()) }
 
-        return fetchMangaUpdate(manga, emptyList(), true, false).manga.apply {
+        return getMangaUpdate(manga, emptyList(), true, false).manga().apply {
             this.url = manga.url
             initialized = true
         }
@@ -94,7 +91,7 @@ abstract class StellarSaber : KeiSource() {
             addFormDataPart("keyword", query)
         }.build()
 
-        val response = client.post("$baseUrl/wp-admin/admin-ajax.php", body)
+        val response = client.post("$baseUrl/wp-admin/admin-ajax.php", Fetch.XHR, body)
         val data = response.parseAs<SearchResponse>()
 
         val entries = data.data.results
@@ -103,7 +100,7 @@ abstract class StellarSaber : KeiSource() {
                 SManga.create().apply {
                     setUrlWithoutDomain(result.url)
                     title = result.title
-                    thumbnail_url = result.cover
+                    thumbnailUrl = result.cover
                 }
             }
 
@@ -124,19 +121,19 @@ abstract class StellarSaber : KeiSource() {
     private suspend fun fetchNonce(): String {
         nonce?.let { return it }
 
-        val document = client.get("$baseUrl/manga/").asJsoup()
+        val document = client.get("$baseUrl/manga/", Fetch.DOCUMENT).asJsoup()
         return fetchNonce(document)
     }
 
     // ------------------- details & chapters -------------------
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(baseUrl + manga.url).asJsoup()
+        val document = client.get(baseUrl + manga.url, Fetch.DOCUMENT).asJsoup()
 
         val updatedManga = parseMangaDetails(document)
         val updatedChapters = parseChapterList(document)
@@ -148,7 +145,7 @@ abstract class StellarSaber : KeiSource() {
         val element = document.selectFirst(".detail-content")!!
 
         title = element.select(".detail-info__title").text()
-        thumbnail_url = element.selectFirst(".detail-poster img")?.absUrl("src")
+        thumbnailUrl = element.selectFirst(".detail-poster img")?.absUrl("src")
         genre = element.select(".detail-genres a").joinToString { it.text() }
 
         val otherName = element.select(".detail-info__alt-title").text()
@@ -163,11 +160,11 @@ abstract class StellarSaber : KeiSource() {
                 label.contains("المؤلف") -> author = value
                 label.contains("الرسّام") -> artist = value
                 label.contains("الحالة") -> status = when {
-                    "مستمر" in value -> SManga.ONGOING
-                    "مكتمل" in value -> SManga.COMPLETED
-                    "ملغا" in value -> SManga.CANCELLED
-                    "متوقف" in value -> SManga.ON_HIATUS
-                    else -> SManga.UNKNOWN
+                    "مستمر" in value -> SManga.Status.ONGOING
+                    "مكتمل" in value -> SManga.Status.COMPLETED
+                    "ملغا" in value -> SManga.Status.CANCELLED
+                    "متوقف" in value -> SManga.Status.ON_HIATUS
+                    else -> SManga.Status.UNKNOWN
                 }
             }
         }
@@ -195,7 +192,7 @@ abstract class StellarSaber : KeiSource() {
                     append(title)
                 }
 
-                date_upload = parseRelativeDate(element.selectFirst(".chapter-item__date")?.text())
+                dateUpload = parseRelativeDate(element.selectFirst(".chapter-item__date")?.text())
                 scanlator = element.selectFirst(".chapter-item__team")?.text()
             }
         }
@@ -240,7 +237,7 @@ abstract class StellarSaber : KeiSource() {
     // ------------------- Pages -------------------
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get(baseUrl + chapter.url).asJsoup()
+        val document = client.get(baseUrl + chapter.url, Fetch.DOCUMENT).asJsoup()
 
         val key = fetchCdnKey(document)
 
@@ -258,7 +255,7 @@ abstract class StellarSaber : KeiSource() {
             .add("chapter_id", script.extract("chapterId: ", ','))
             .build()
 
-        val response = client.post("$baseUrl/wp-admin/admin-ajax.php", formBody)
+        val response = client.post("$baseUrl/wp-admin/admin-ajax.php", Fetch.XHR, formBody)
 
         return response.parseAs<CdnKeyResponse>().data.key
     }
@@ -277,28 +274,12 @@ abstract class StellarSaber : KeiSource() {
     private fun imageInterceptor(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val response = chain.proceed(request)
-
-        val fragment = request.url.fragment
-            ?: return response
-
+        val fragment = request.url.fragment ?: return response
         val keyBytes = Base64.decode(fragment, Base64.DEFAULT)
 
-        val source = response.body.source()
-        val iv = source.readByteArray(12)
-
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(
-                Cipher.DECRYPT_MODE,
-                SecretKeySpec(keyBytes, "AES"),
-                GCMParameterSpec(128, iv),
-            )
+        return response.aesDecryptWithPrependedIv(ivSize = 12, contentType = JPEG_MEDIA_TYPE) { iv ->
+            aesGcm(keyBytes, iv)
         }
-
-        val cipherSource = source.cipherSource(cipher)
-
-        return response.newBuilder()
-            .body(cipherSource.buffer().asResponseBody(JPEG_MEDIA_TYPE, -1))
-            .build()
     }
 
     companion object {

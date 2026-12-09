@@ -1,12 +1,13 @@
 package eu.kanade.tachiyomi.extension.es.mangasnosekai
 
 import eu.kanade.tachiyomi.multisrc.madara.MadaraNoAjax
-import eu.kanade.tachiyomi.source.model.SChapter
 import keiyoushi.annotation.Source
 import keiyoushi.lib.synchrony.Deobfuscator
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
+import keiyoushi.source.model.SChapter
 import keiyoushi.utils.parseAs
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -59,7 +60,7 @@ abstract class MangasNoSekai : MadaraNoAjax() {
             form.add(key, value)
         }
 
-        return client.post(baseUrl + url, xhrHeaders, form.build()).parseAs<ChapterWrapper>()
+        return client.post(baseUrl + url, xhrHeaders, Fetch.XHR, form.build()).parseAs<ChapterWrapper>()
     }
 
     override suspend fun fetchChapters(
@@ -68,7 +69,7 @@ abstract class MangasNoSekai : MadaraNoAjax() {
         mangaPage: Document?,
     ): List<SChapter> {
         val coreScript = mangaPage!!.selectFirst("script#wp-manga-js")!!.attr("abs:src")
-        val coreScriptBody = Deobfuscator.deobfuscateScript(client.get(coreScript, headers).body.string())
+        val coreScriptBody = Deobfuscator.deobfuscateScript(client.get(coreScript, headers, Fetch.SCRIPT).body.string())
             ?: throw Exception("No se pudo deobfuscar el script")
 
         val regexCapture = ACTION_REGEX.find(coreScriptBody)?.groupValues
@@ -104,7 +105,7 @@ abstract class MangasNoSekai : MadaraNoAjax() {
     private fun Chapter.toSChapter() = SChapter.create().apply {
         name = this@toSChapter.name
         val cleanDate = Jsoup.parseBodyFragment(this@toSChapter.date).wholeText()
-        date_upload = parseChapterDate(cleanDate)
+        dateUpload = parseChapterDate(cleanDate)
         setUrlWithoutDomain(this@toSChapter.url.removeSuffix("/"))
     }
 

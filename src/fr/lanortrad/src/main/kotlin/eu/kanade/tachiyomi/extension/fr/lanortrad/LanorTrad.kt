@@ -1,14 +1,15 @@
 package eu.kanade.tachiyomi.extension.fr.lanortrad
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.array
 import keiyoushi.utils.get
 import keiyoushi.utils.getStringOrNull
@@ -27,10 +28,9 @@ import java.time.format.DateTimeFormatter
 
 @Source
 abstract class LanorTrad : KeiSource() {
+    override suspend fun getPopularMangaList(page: Int): MangasPage = MangasPage(fetchSeries().map { it.toSManga(baseUrl) }, false)
 
-    override suspend fun getPopularManga(page: Int): MangasPage = MangasPage(fetchSeries().map { it.toSManga(baseUrl) }, false)
-
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val series = fetchSeries().sortedByDescending { it.lastUpdate }
         return MangasPage(series.map { it.toSManga(baseUrl) }, false)
     }
@@ -45,7 +45,7 @@ abstract class LanorTrad : KeiSource() {
         return MangasPage(filtered.map { it.toSManga(baseUrl) }, false)
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -77,7 +77,7 @@ abstract class LanorTrad : KeiSource() {
         val seriesNode = chapterData.index[seriesId]?.obj ?: return emptyList()
         val defaultPrefix = seriesNode.getStringOrNull("p") ?: ""
         val folder = seriesNode["c"]?.array?.let { findFolder(it, defaultPrefix, num) } ?: return emptyList()
-        val pagesFile = client.get("$baseUrl/$pagesPath").parseAs<JsonObject> {
+        val pagesFile = client.get("$baseUrl/$pagesPath", Fetch.SCRIPT).parseAs<JsonObject> {
             it.substringAfterLast("=").substringBeforeLast(";")
         }
         val files = runCatching {
@@ -114,7 +114,7 @@ abstract class LanorTrad : KeiSource() {
         return dto.toSManga(baseUrl)
     }
 
-    private suspend fun fetchSeries(): List<Dto> = client.get("$baseUrl/js/data/series.js").parseAs {
+    private suspend fun fetchSeries(): List<Dto> = client.get("$baseUrl/js/data/series.js", Fetch.SCRIPT).parseAs {
         quoteUnquotedKeys(
             it.replace(COMMENT_REGEX, "")
                 .substringAfter("window.SERIES =")
@@ -124,7 +124,7 @@ abstract class LanorTrad : KeiSource() {
 
     // Single read: chapter index and page map share one response.
     private suspend fun fetchChapterData(): ChapterData {
-        val body = client.get("$baseUrl/js/data/chapters.js").use { it.body.string() }
+        val body = client.get("$baseUrl/js/data/chapters.js", Fetch.SCRIPT).use { it.body.string() }
         val index = body.substringAfter("return expand(")
             .substringBeforeLast("})();")
             .substringBeforeLast(");")
@@ -148,11 +148,11 @@ abstract class LanorTrad : KeiSource() {
                 SChapter.create().apply {
                     url = "$seriesId/$num"
                     name = "Chapitre $num"
-                    chapter_number = num.toFloatOrNull() ?: -1f
-                    date_upload = DATE_FORMAT.tryParseDate(opts?.getStringOrNull("d"))
+                    chapterNumber = num.toFloatOrNull() ?: -1f
+                    dateUpload = DATE_FORMAT.tryParseDate(opts?.getStringOrNull("d"))
                 }
             }.getOrNull()
-        }.distinctBy { it.url }.sortedByDescending { it.chapter_number }
+        }.distinctBy { it.url }.sortedByDescending { it.chapterNumber }
         if (seriesType.equals("oneshot", true)) {
             val oneshot = chapters.firstOrNull() ?: return emptyList()
             oneshot.name = "Oneshot"

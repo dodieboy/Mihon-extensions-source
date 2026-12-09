@@ -6,12 +6,15 @@ plugins {
 
 keiyoushi {
     name = "Plot Twist No Fansub"
-    versionCode = 15
+    versionCode = 1
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.4"
 
     source {
         lang = "es"
         baseUrl = "https://plotnofansub.com"
+    }
+
+    deeplink {
+        path("/manga/..*")
     }
 }

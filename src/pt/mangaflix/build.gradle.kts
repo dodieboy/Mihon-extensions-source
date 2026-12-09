@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Manga Flix"
-    versionCode = 0
+    versionCode = 1
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         name = "MangaFlix"

@@ -1,16 +1,17 @@
 package eu.kanade.tachiyomi.extension.en.webnovel
 
-import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.DEFAULT_CACHE_CONTROL
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
 import kotlinx.coroutines.async
@@ -20,6 +21,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.util.Calendar
@@ -27,7 +29,6 @@ import java.util.Date
 
 @Source
 abstract class WebNovel : KeiSource() {
-
     private val baseApiUrl = "$baseUrl$BASE_API_ENDPOINT"
 
     private val baseCoverURl = baseUrl.replace("www", "book-pic")
@@ -40,10 +41,10 @@ abstract class WebNovel : KeiSource() {
     }
 
     // Popular
-    override suspend fun getPopularManga(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortByFilter(default = 1)))
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortByFilter(default = 1)))
 
     // Latest
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortByFilter(default = 5)))
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getSearchMangaList(page, "", FilterList(SortByFilter(default = 5)))
 
     // Search
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
@@ -61,7 +62,7 @@ abstract class WebNovel : KeiSource() {
                 "&categoryId=$genre&bookStatus=$contentStatus&orderBy=$sort"
         }
 
-        val response = client.get(url)
+        val response = client.get(url, Fetch.XHR)
 
         return if (url.contains(QUERY_SEARCH_PATH)) {
             response.parseAsForWebNovel<QuerySearchResponse>().toMangasPage(::getCoverUrl)
@@ -80,7 +81,7 @@ abstract class WebNovel : KeiSource() {
         }
 
         return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false)
-            .manga
+            .manga()
             .apply {
                 initialized = true
             }
@@ -103,7 +104,7 @@ abstract class WebNovel : KeiSource() {
         return "$baseUrl/comic/$comicId/$chapterId"
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -119,19 +120,19 @@ abstract class WebNovel : KeiSource() {
     }
 
     private suspend fun getMangaDetails(manga: SManga): SManga {
-        val response = client.get("$baseApiUrl/comic/getComicDetailPage?comicId=${manga.getId}")
+        val response = client.get("$baseApiUrl/comic/getComicDetailPage?comicId=${manga.getId}", Fetch.XHR)
         return response.parseAsForWebNovel<ComicDetailInfoResponse>().toSManga(::getCoverUrl)
     }
 
     private suspend fun getChapterList(manga: SManga): List<SChapter> {
-        val chapterList = client.get("$baseApiUrl/comic/getChapterList?comicId=${manga.getId}")
+        val chapterList = client.get("$baseApiUrl/comic/getChapterList?comicId=${manga.getId}", Fetch.XHR)
             .parseAsForWebNovel<ComicChapterListResponse>()
 
         val comic = chapterList.comic
         val chapters = chapterList.chapters.reversed().asSequence()
 
         val accurateUpdateTimes = runCatching {
-            client.get("$WEBNOVEL_UPLOAD_TIME/${comic.id}.json").parseAs<Map<String, Long>>()
+            client.get("$WEBNOVEL_UPLOAD_TIME/${comic.id}.json", Fetch.XHR).parseAs<Map<String, Long>>()
         }
             .getOrDefault(emptyMap())
 
@@ -145,7 +146,7 @@ abstract class WebNovel : KeiSource() {
             SChapter.create().apply {
                 name = if (chapter.isLocked) "\uD83D\uDD12 ${chapter.name}" else chapter.name
                 url = "${comic.id}:${chapter.id}"
-                date_upload = updateTime
+                dateUpload = updateTime
             }
         }.toList()
     }
@@ -179,7 +180,7 @@ abstract class WebNovel : KeiSource() {
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val (comicId, chapterId) = chapter.getMangaAndChapterId
-        val response = client.get(pageListUrl(comicId, chapterId))
+        val response = client.get(pageListUrl(comicId, chapterId), Fetch.XHR)
         return parsePageList(response)
     }
 
@@ -247,7 +248,14 @@ abstract class WebNovel : KeiSource() {
         if (cachedPageUrl != null && isPageUrlStillValid(cachedPageUrl.toHttpUrl())) return chain.proceed(originalRequest)
 
         // Time to get it from site
-        parsePageList(chain.proceed(GET(pageListUrl(comicId, chapterId))))
+        parsePageList(
+            chain.proceed(
+                Request.Builder()
+                    .url(pageListUrl(comicId, chapterId))
+                    .cacheControl(DEFAULT_CACHE_CONTROL)
+                    .build(),
+            ),
+        )
 
         val newPageUrl = chapterPageCache[chapterId]?.firstOrNull { it.id == pageId }?.url?.toHttpUrl()
             ?: throw IOException("Couldn't regenerate expired image url")

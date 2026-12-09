@@ -1,6 +1,6 @@
 package eu.kanade.tachiyomi.extension.fr.astralmanga
 
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -29,25 +29,22 @@ class MangaDto(
     val artists: List<NameDto>? = null,
     val teams: List<NameDto>? = null,
 ) {
-    fun toSManga(presignS3Key: (String) -> String?): SManga = SManga.create().apply {
+    fun toSManga(): SManga = SManga.create().apply {
         url = "/manga/$urlId"
         title = this@MangaDto.title
 
-        thumbnail_url = cover?.image?.link?.let { link ->
-            if (link.startsWith("s3:")) presignS3Key(link.substringAfter("s3:")) else link
-        }
-
+        thumbnailUrl = cover?.image?.link
         description = this@MangaDto.description
 
         status = when (this@MangaDto.status?.uppercase()) {
-            "ON_GOING" -> SManga.ONGOING
-            "COMPLETED" -> SManga.COMPLETED
-            "CANCELLED" -> SManga.CANCELLED
-            "HIATUS" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ON_GOING" -> SManga.Status.ONGOING
+            "COMPLETED" -> SManga.Status.COMPLETED
+            "CANCELLED" -> SManga.Status.CANCELLED
+            "HIATUS" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
 
-        genre = (listOfNotNull(type) + (genres?.map { it.name } ?: emptyList())).joinToString()
+        genre = (listOfNotNull(type) + (this@MangaDto.genres?.map { it.name } ?: emptyList())).joinToString()
         author = authors?.joinToString { it.name }?.ifBlank { null }
         artist = artists?.joinToString { it.name }?.ifBlank { this@apply.author }
 
@@ -94,3 +91,14 @@ class RscImageDto(
     val link: String,
     val orderId: Int,
 )
+
+@Serializable
+class Genres(
+    val mangas: List<MangaDto>,
+    val genres: List<Genre>,
+) {
+    @Serializable
+    class Genre(
+        val name: String,
+    )
+}

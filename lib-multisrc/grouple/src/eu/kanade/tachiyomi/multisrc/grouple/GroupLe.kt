@@ -8,17 +8,19 @@ import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.ratingStars
 import keiyoushi.utils.toJsonElement
 import keiyoushi.utils.tryParseDate
 import kotlinx.coroutines.async
@@ -41,6 +43,7 @@ import java.util.Locale
 abstract class GroupLe :
     KeiSource(),
     ConfigurableSource {
+
     private val preferences: SharedPreferences by getPreferencesLazy()
 
     protected open val siteId: Int get() = 0
@@ -49,9 +52,6 @@ abstract class GroupLe :
 
     private val apiHeaders get() = headersBuilder()
         .set("Accept", "application/json, text/plain, */*")
-        .set("Sec-Fetch-Dest", "empty")
-        .set("Sec-Fetch-Mode", "cors")
-        .set("Sec-Fetch-Site", "cross-site")
         .build()
 
     override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder = apply {
@@ -145,6 +145,7 @@ abstract class GroupLe :
                     val loginRequest = request.newBuilder()
                         .url(loginUrl)
                         .headers(headers)
+                        .header("Origin", baseUrl)
                         .post(verifyBody)
                         .build()
 
@@ -164,10 +165,10 @@ abstract class GroupLe :
     }
 
     // ============================== Popular ===============================
-    override suspend fun getPopularManga(page: Int): MangasPage = makeSearchRequest("RATING", page)
+    override suspend fun getPopularMangaList(page: Int): MangasPage = makeSearchRequest("RATING", page)
 
     // ============================== Latest ===============================
-    override suspend fun getLatestUpdates(page: Int): MangasPage = makeSearchRequest("DATE_UPDATE", page)
+    override suspend fun getLatestMangaList(page: Int): MangasPage = makeSearchRequest("DATE_UPDATE", page)
 
     // ============================== Search ===============================
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = makeSearchRequest("RATING", page, query, filters)
@@ -227,7 +228,7 @@ abstract class GroupLe :
             }
         }.build()
 
-        val result = client.get(url, apiHeaders).parseAs<SearchResponse>()
+        val result = client.get(url, apiHeaders, Fetch.XHR).parseAs<SearchResponse>()
         val mangas = result.list.map { it.toSManga() }
         return MangasPage(mangas, result.hasNextPage)
     }
@@ -238,20 +239,20 @@ abstract class GroupLe :
             val tmpManga = SManga.create().apply {
                 this.url = "/${url.pathSegments[0]}"
             }
-            return getMangaUpdate(tmpManga, emptyList(), fetchDetails = true, fetchChapters = false).manga
+            return getMangaUpdate(tmpManga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
         }
         return null
     }
 
     // ============================== Manga ======================================
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
         val newUrl = manga.url
-        val document = client.get("${baseUrl}$newUrl").asJsoup()
+        val document = client.get("${baseUrl}$newUrl", Fetch.DOCUMENT).asJsoup()
 
         val mangaNew = parseMangaDetails(document, newUrl)
         val chaptersNew = if (fetchChapters) {
@@ -285,15 +286,15 @@ abstract class GroupLe :
         val translationStatus = details["перевод"] ?: ""
 
         status = when {
-            releaseStatus.contains("продолж") || releaseStatus.contains("начат") -> SManga.ONGOING
+            releaseStatus.contains("продолж") || releaseStatus.contains("начат") -> SManga.Status.ONGOING
 
             releaseStatus.contains("заверш") -> if (translationStatus.contains("заверш")) {
-                SManga.COMPLETED
+                SManga.Status.COMPLETED
             } else {
-                SManga.PUBLISHING_FINISHED
+                SManga.Status.PUBLISHING_FINISHED
             }
-            releaseStatus.contains("приост") || releaseStatus.contains("заморож") -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            releaseStatus.contains("приост") || releaseStatus.contains("заморож") -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
 
         val authorNames = mutableListOf<String>()
@@ -335,7 +336,7 @@ abstract class GroupLe :
         val ratingSummary = ratingValue?.let { rating ->
             val ratingVotes = document.selectFirst(".cr-hero-rating__text")?.text()?.filter { it.isDigit() } ?: "0"
 
-            "${ratingToStars(rating)} $rating (голосов: $ratingVotes)"
+            "${ratingStars(rating.toDouble())} $rating (голосов: $ratingVotes)"
         }
 
         val descriptionText = document.selectFirst(".cr-description__content")?.text()
@@ -354,7 +355,7 @@ abstract class GroupLe :
         }
 
         val thumbElement = document.selectFirst(".cr-hero-poster__img") ?: document.selectFirst(".cr-hero-overlay__bg")
-        thumbnail_url = thumbElement?.let { element ->
+        thumbnailUrl = thumbElement?.let { element ->
             element.absUrl("src").ifEmpty { element.absUrl("data-src") }
                 .ifEmpty { element.absUrl("data-original") }
                 .ifEmpty { element.absUrl("data-bg") }
@@ -367,20 +368,6 @@ abstract class GroupLe :
         "R", "G", "PG" -> "16+"
         "PG-13" -> "12+"
         else -> rawAgeValue
-    }
-
-    protected fun ratingToStars(ratingValue: Float): String = when {
-        ratingValue > 9.5f -> "★★★★★"
-        ratingValue > 8.5f -> "★★★★✬"
-        ratingValue > 7.5f -> "★★★★☆"
-        ratingValue > 6.5f -> "★★★✬☆"
-        ratingValue > 5.5f -> "★★★☆☆"
-        ratingValue > 4.5f -> "★★✬☆☆"
-        ratingValue > 3.5f -> "★★☆☆☆"
-        ratingValue > 2.5f -> "★✬☆☆☆"
-        ratingValue > 1.5f -> "★☆☆☆☆"
-        ratingValue > 0.5f -> "✬☆☆☆☆"
-        else -> "☆☆☆☆☆"
     }
 
     // ============================== Chapters Details ===============================
@@ -400,7 +387,7 @@ abstract class GroupLe :
 
                 scanlator = chapterScanlatorFromElement(urlElement, element)
 
-                chapter_number = chapterInf.attr("data-num").toFloat() / 10
+                chapterNumber = chapterInf.attr("data-num").toFloat() / 10
 
                 name = urlElement.ownText().trim()
                 if (manga.title.length > 25) {
@@ -421,19 +408,19 @@ abstract class GroupLe :
                         if (name.substringAfter("Экстра").isBlank()) {
                             name = name.replaceFirst(
                                 " ",
-                                " - " + DecimalFormat("#,###.##").format(chapter_number).replace(",", ".") + " ",
+                                " - " + DecimalFormat("#,###.##").format(chapterNumber).replace(",", ".") + " ",
                             )
                         }
                     }
 
                     SINGLE_REGEX.containsMatchIn(name) -> {
                         if (name.substringAfter("Сингл").isBlank()) {
-                            name = DecimalFormat("#,###.##").format(chapter_number).replace(",", ".") + " " + name
+                            name = DecimalFormat("#,###.##").format(chapterNumber).replace(",", ".") + " " + name
                         }
                     }
                 }
 
-                date_upload = dateFormat.tryParseDate(element.select("td.d-none").last()?.text())
+                dateUpload = dateFormat.tryParseDate(element.select("td.d-none").last()?.text())
             }
         }
     }
@@ -474,7 +461,7 @@ abstract class GroupLe :
                 httpUrl
             }
         }
-        val document = client.get(url, ensureSuccess = false).use { response ->
+        val document = client.get(url, Fetch.DOCUMENT, ensureSuccess = false).use { response ->
             if (!response.isSuccessful) {
                 if (response.code == 404) {
                     throw Exception("Для просмотра главы необходима авторизация через WebView\uD83C\uDF0E (Ошибка 404). Авторизуйтесь в WebView и обновите мангу.")
@@ -537,14 +524,14 @@ abstract class GroupLe :
     // =========================== Related Manga (Komikku) ============================
     override val supportsRelatedMangas: Boolean = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
         val url = "$baseUrl/list/like${manga.url.substringBefore("__")}"
-        val document = client.get(url).asJsoup()
+        val document = client.get(url, Fetch.DOCUMENT).asJsoup()
         return document.select(".entity-cards-grid .similar-item-card").mapNotNull {
             SManga.create().apply {
                 setUrlWithoutDomain(it.selectFirst("a.entity-card-tile")?.absUrl("href") ?: return@mapNotNull null)
                 title = it.selectFirst(".entity-card-tile__title")?.text() ?: return@mapNotNull null
-                thumbnail_url = it.selectFirst("img.ui-cover")?.attr("data-src") ?: ""
+                thumbnailUrl = it.selectFirst("img.ui-cover")?.attr("data-src") ?: ""
             }
         }
     }
@@ -556,8 +543,8 @@ abstract class GroupLe :
     override suspend fun fetchFilterData(): JsonElement = coroutineScope {
         // Так же доступны в API /api/catalog/elementsByType?type=
         // Для каждого типа фильтров свой запрос, например жанры: /api/catalog/elementsByType?type=2
-        val resultDeferred = async { client.get("$baseUrl/search/advanced").asJsoup() }
-        val result2Deferred = async { client.get("$baseUrl/api/catalog/elementsByType?type=40").parseAs<FiltersAPIResponse>() }
+        val resultDeferred = async { client.get("$baseUrl/search/advanced", Fetch.DOCUMENT).asJsoup() }
+        val result2Deferred = async { client.get("$baseUrl/api/catalog/elementsByType?type=40", Fetch.XHR).parseAs<FiltersAPIResponse>() }
 
         val result = resultDeferred.await()
         val result2 = result2Deferred.await()

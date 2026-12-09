@@ -7,17 +7,19 @@ import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.stringOrNull
 import keiyoushi.utils.toJsonString
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -26,7 +28,6 @@ import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.Request
 import okhttp3.Response
 
 abstract class HeanCms :
@@ -42,6 +43,11 @@ abstract class HeanCms :
      * Whether the source supports login and gated (paid) chapters behind a bearer token.
      */
     protected open val enableLogin = false
+
+    /**
+     * Whether details look up the series' listing badge, which marks doujinshi and manga.
+     */
+    protected open val fetchBadge = false
 
     protected open val coverPath: String = ""
 
@@ -77,7 +83,7 @@ abstract class HeanCms :
             .add("password", preferences.password)
             .build()
 
-        val response = client.post("$apiUrl/login", headers, body, ensureSuccess = false)
+        val response = client.post("$apiUrl/login", headers, Fetch.XHR, body, ensureSuccess = false)
 
         if (!response.isSuccessful) {
             val result = response.parseAs<HeanCmsErrorsDto>()
@@ -95,16 +101,16 @@ abstract class HeanCms :
 
     // ============================== Popular ==============================
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val url = queryUrlBuilder(page, "", status = "All", order = "desc", orderBy = "total_views", tagIds = "[]")
-        return parseSearchMangaList(client.get(url))
+        return parseSearchMangaList(client.get(url, Fetch.XHR))
     }
 
     // ============================== Latest ===============================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val url = queryUrlBuilder(page, "", status = "All", order = latestSortBy, orderBy = "latest", tagIds = "[]")
-        return parseSearchMangaList(client.get(url))
+        return parseSearchMangaList(client.get(url, Fetch.XHR))
     }
 
     // ============================== Search ===============================
@@ -127,7 +133,7 @@ abstract class HeanCms :
             tagIds = tagIds,
         )
 
-        return parseSearchMangaList(client.get(url))
+        return parseSearchMangaList(client.get(url, Fetch.XHR))
     }
 
     private fun queryUrlBuilder(
@@ -152,7 +158,7 @@ abstract class HeanCms :
     private fun parseSearchMangaList(response: Response): MangasPage {
         val result = response.parseAs<HeanCmsQuerySearchDto>()
         val mangaList = result.data.map {
-            it.toSManga(cdnUrl, coverPath, mangaSubDirectory)
+            it.toSManga(cdnUrl, coverPath, mangaSubDirectory, it.format())
         }
 
         return MangasPage(mangaList, result.meta?.hasNextPage() ?: false)
@@ -162,7 +168,7 @@ abstract class HeanCms :
 
     override val supportsFilterFetching get() = true
 
-    override suspend fun fetchFilterData(): JsonElement = client.get("$apiUrl/tags").parseAs()
+    override suspend fun fetchFilterData(): JsonElement = client.get("$apiUrl/tags", Fetch.XHR).parseAs()
 
     override fun getFilterList(data: JsonElement?): FilterList {
         val genres = data?.parseAs<List<HeanCmsGenreDto>>()?.map { Genre(it.name, it.id) }
@@ -185,7 +191,6 @@ abstract class HeanCms :
         Status("On hiatus", "Hiatus"),
         Status("Dropped", "Dropped"),
         Status("Completed", "Completed"),
-        Status("Canceled", "Canceled"),
     )
 
     protected open fun getSortProperties(): List<SortProperty> = listOf(
@@ -199,7 +204,7 @@ abstract class HeanCms :
 
     override val supportsRelatedMangas get() = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
         val genreNames = manga.genre?.split(", ")
             ?.filter(String::isNotBlank)?.toSet().orEmpty()
 
@@ -221,21 +226,29 @@ abstract class HeanCms :
 
     // ============================== Details ==============================
 
-    private suspend fun fetchSeries(slug: String): HeanCmsSeriesDto {
+    private suspend fun fetchMangaDetails(slug: String, knownFormat: String?): SManga {
         val apiHeaders = headers.newBuilder().add("Accept", ACCEPT_JSON).build()
-        return client.get("$apiUrl/series/$slug", apiHeaders).parseAs()
+        val series = client.get("$apiUrl/series/$slug", apiHeaders, Fetch.XHR).parseAs<HeanCmsSeriesDto>()
+
+        // The series endpoint has no badge; look it up in the listing once per entry
+        val format = knownFormat
+            ?: if (fetchBadge) {
+                val searchUrl = queryUrlBuilder(1, series.title, status = "All", order = "desc", orderBy = "total_views", tagIds = "[]")
+                client.get(searchUrl, Fetch.XHR).parseAs<HeanCmsQuerySearchDto>().data
+                    .firstOrNull { it.id == series.id }
+                    ?.format()
+            } else {
+                null
+            }
+
+        return series.toSManga(cdnUrl, coverPath, mangaSubDirectory, format ?: series.format())
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
-        if (url.host != baseUrl.toHttpUrl().host) {
-            throw Exception("Unsupported URL")
-        }
+        if (url.host != baseUrl.toHttpUrl().host) return null
+        val slug = url.pathSegments.getOrNull(1) ?: return null
 
-        val slug = url.pathSegments.getOrNull(1)
-            ?: throw Exception("Unsupported URL")
-
-        return fetchSeries(slug)
-            .toSManga(cdnUrl, coverPath, mangaSubDirectory)
+        return fetchMangaDetails(slug, knownFormat = null)
             .apply { initialized = true }
     }
 
@@ -244,7 +257,7 @@ abstract class HeanCms :
         return "$baseUrl/$mangaSubDirectory/$seriesSlug"
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -258,7 +271,7 @@ abstract class HeanCms :
         val seriesId = manga.url.substringAfterLast("#")
 
         val mangaDeferred = async {
-            if (fetchDetails) fetchSeries(slug).toSManga(cdnUrl, coverPath, mangaSubDirectory) else manga
+            if (fetchDetails) fetchMangaDetails(slug, manga.memo[FORMAT_MEMO]?.stringOrNull) else manga
         }
         val chaptersDeferred = async {
             if (fetchChapters) fetchChapters(seriesId, slug) else chapters
@@ -282,7 +295,7 @@ abstract class HeanCms :
                 .addQueryParameter("series_id", seriesId)
                 .build()
 
-            val result = client.get(url, apiHeaders).parseAs<HeanCmsChapterPayloadDto>()
+            val result = client.get(url, apiHeaders, Fetch.XHR).parseAs<HeanCmsChapterPayloadDto>()
             chapterList.addAll(result.data)
             hasNextPage = result.meta.hasNextPage()
             page++
@@ -291,7 +304,7 @@ abstract class HeanCms :
         return chapterList
             .filter { it.price == 0 || showPaidChapters }
             .map { it.toSChapter(seriesSlug, mangaSubDirectory) }
-            .filter { it.date_upload <= currentTimestamp }
+            .filter { it.dateUpload <= currentTimestamp }
     }
 
     // ============================== Pages ==============================
@@ -300,7 +313,7 @@ abstract class HeanCms :
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val url = apiUrl + chapter.url.replace("/$mangaSubDirectory/", "/chapter/")
-        val result = client.get(url, authHeaders()).parseAs<HeanCmsPagePayloadDto>()
+        val result = client.get(url, authHeaders(), Fetch.XHR).parseAs<HeanCmsPagePayloadDto>()
 
         if (result.isPaywalled() && result.chapter.chapterData == null) {
             throw Exception("Paid chapter unavailable.")
@@ -312,14 +325,6 @@ abstract class HeanCms :
     }
 
     protected open fun String.toAbsoluteUrl(): String = if (startsWith("https://") || startsWith("http://")) this else "$cdnUrl/$coverPath$this"
-
-    override fun imageRequest(page: Page): Request {
-        val imageHeaders = headers.newBuilder()
-            .add("Accept", ACCEPT_IMAGE)
-            .build()
-
-        return Request.Builder().url(page.imageUrl!!).headers(imageHeaders).build()
-    }
 
     // ============================== Preferences ==============================
 
@@ -378,7 +383,6 @@ abstract class HeanCms :
         }
 
     companion object {
-        private const val ACCEPT_IMAGE = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
         private const val ACCEPT_JSON = "application/json, text/plain, */*"
 
         private const val PER_PAGE_CHAPTERS = 1000

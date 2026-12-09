@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Nekopost"
-    versionCode = 16
+    versionCode = 19
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         lang = "th"
@@ -19,9 +18,4 @@ keiyoushi {
         path("/manga/..*")
         path("/editor/..*")
     }
-}
-
-dependencies {
-
-    implementation(project(":lib:cryptoaes"))
 }

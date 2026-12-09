@@ -1,17 +1,20 @@
 package eu.kanade.tachiyomi.extension.ja.ciaoplus
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.firstInstance
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.sha256
+import keiyoushi.utils.sha512
 import keiyoushi.utils.string
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -22,7 +25,6 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import java.security.MessageDigest
 
 @Source
 abstract class CiaoPlus : KeiSource() {
@@ -31,7 +33,7 @@ abstract class CiaoPlus : KeiSource() {
 
     override fun OkHttpClient.Builder.configureClient() = addInterceptor(ImageInterceptor())
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getRanking("1", page)
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getRanking("1", page)
 
     private suspend fun getRanking(rankingId: String, page: Int): MangasPage {
         val offset = (page - 1) * pageLimit
@@ -59,7 +61,7 @@ abstract class CiaoPlus : KeiSource() {
         return MangasPage(mangas, hasNextPage)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val url = "$apiUrl/title/weekly".toHttpUrl().newBuilder()
             .addQueryParameter("platform", "3")
             .build()
@@ -108,7 +110,7 @@ abstract class CiaoPlus : KeiSource() {
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl/comics/title/${manga.url.substringAfterLast("/")}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -148,7 +150,7 @@ abstract class CiaoPlus : KeiSource() {
                 .build()
 
             val params = mapOf("platform" to "3", "episode_id_list" to episodeIdList)
-            client.post("$apiUrl/episode/list", hashedHeaders(params), body)
+            client.post("$apiUrl/episode/list", hashedHeaders(params), Fetch.XHR, body)
                 .parseAs<EpisodeListResponse>().episodeList
                 .map { it.toSChapter(result.titleName) }
                 .reversed()
@@ -180,17 +182,15 @@ abstract class CiaoPlus : KeiSource() {
             getHashedParam(key, value)
         }
         val joinedParams = paramStrings.joinToString(",")
-        val hash1 = joinedParams.hash("SHA-256")
-        return hash1.hash("SHA-512")
+        val hash1 = joinedParams.sha256().toHexString()
+        return hash1.sha512().toHexString()
     }
 
     private fun getHashedParam(key: String, value: String): String {
-        val keyHash = key.hash("SHA-256")
-        val valueHash = value.hash("SHA-512")
+        val keyHash = key.sha256().toHexString()
+        val valueHash = value.sha512().toHexString()
         return "${keyHash}_$valueHash"
     }
-
-    private fun String.hash(algorithm: String): String = MessageDigest.getInstance(algorithm).digest(toByteArray()).toHexString()
 
     private fun hashedHeaders(params: Map<String, String>): Headers = headersBuilder()
         .set("X-Bambi-Hash", generateHash(params))
@@ -198,6 +198,6 @@ abstract class CiaoPlus : KeiSource() {
 
     private suspend fun hashedGet(url: HttpUrl): Response {
         val queryParams = url.queryParameterNames.associateWith { url.queryParameter(it)!! }
-        return client.get(url, hashedHeaders(queryParams))
+        return client.get(url, hashedHeaders(queryParams), Fetch.XHR)
     }
 }

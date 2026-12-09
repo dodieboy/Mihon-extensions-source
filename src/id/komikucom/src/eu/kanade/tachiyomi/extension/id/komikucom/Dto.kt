@@ -1,8 +1,8 @@
 package eu.kanade.tachiyomi.extension.id.komikucom
 
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -16,7 +16,7 @@ class ComicListResponse(
 
 @Serializable
 class ComicDto(
-    private val id: Int,
+    val id: Int,
     private val slug: String,
     private val title: String,
     private val genres: List<String>? = null,
@@ -39,16 +39,16 @@ class ComicDto(
         return SManga.create().apply {
             url = comicUrl
             this.title = comicTitle
-            thumbnail_url = comicThumbnail
+            thumbnailUrl = comicThumbnail
             author = listOfNotNull(comicAuthor, comicArtist).filter { it.isNotBlank() }.joinToString()
             description = comicSynopsis
             genre = comicGenres?.joinToString()
             status = when (lowerStatus) {
-                "ongoing" -> SManga.ONGOING
-                "completed" -> SManga.COMPLETED
-                "hiatus" -> SManga.ON_HIATUS
-                "cancelled", "canceled" -> SManga.CANCELLED
-                else -> SManga.UNKNOWN
+                "ongoing" -> SManga.Status.ONGOING
+                "completed" -> SManga.Status.COMPLETED
+                "hiatus" -> SManga.Status.ON_HIATUS
+                "cancelled", "canceled" -> SManga.Status.CANCELLED
+                else -> SManga.Status.UNKNOWN
             }
             memo = buildJsonObject {
                 put("id", comicId)
@@ -65,11 +65,17 @@ class ChapterDto(
     private val title: String? = null,
     private val releasedLabel: String? = null,
 ) {
-    fun toSChapter(comicId: Int): SChapter = SChapter.create().apply {
+    fun toSChapter(comicId: Int, slug: String): SChapter = SChapter.create().apply {
+        val number = n?.let { if (it % 1f == 0f) it.toInt().toString() else it.toString() }
         url = "/$comicId/$id"
-        name = title ?: "Chapter ${n?.let { if (it % 1f == 0f) it.toInt().toString() else it.toString() }}"
-        date_upload = parseRelativeLabel(releasedLabel)
-        chapter_number = n ?: 0F
+        name = title ?: "Chapter $number"
+        dateUpload = parseRelativeLabel(releasedLabel)
+        chapterNumber = n ?: 0F
+        if (number != null) {
+            memo = buildJsonObject {
+                put("path", "/read/id/$slug/ch$number-$id")
+            }
+        }
     }
 }
 

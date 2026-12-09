@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.extension.ar.dilar
 
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.time.Instant
@@ -40,18 +41,18 @@ class SeriesDto(
     fun toSManga() = SManga.create().apply {
         title = this@SeriesDto.title
         url = "$id/$title"
-        thumbnail_url = cover?.let { source.createThumbnail(id, it) }
+        thumbnailUrl = cover?.let { source.createThumbnail(id, it) }
         description = summary
 
         author = staff.filter { it.staff?.role == "Author" }.joinToString { it.name }
         artist = staff.filter { it.staff?.role == "Artist" }.joinToString { it.name }
         genre = categories.joinToString { it.name }
         status = when (translationStatus) {
-            "ongoing" -> SManga.ONGOING
-            "completed" -> SManga.COMPLETED
-            "dropped" -> SManga.CANCELLED
-            "hiatus" -> SManga.ON_HIATUS
-            else -> SManga.UNKNOWN
+            "ongoing" -> SManga.Status.ONGOING
+            "completed" -> SManga.Status.COMPLETED
+            "dropped" -> SManga.Status.CANCELLED
+            "hiatus" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
     }
 }
@@ -76,6 +77,30 @@ class RoleDto(val role: String? = null)
 class SearchRequestDto(
     val query: String,
     val page: Int,
+    val seriesType: IncludeExcludeDto<String>,
+    val categories: IncludeExcludeDto<Int>,
+    val oneshot: Boolean,
+    val storyStatus: IncludeExcludeDto<String>,
+    val translationStatus: IncludeExcludeDto<String>,
+    val over17: Boolean?,
+)
+
+@Serializable
+class IncludeExcludeDto<T>(
+    val include: List<T>,
+    val exclude: List<T>,
+)
+
+@Serializable
+class CategoryGroupDto(
+    val name: String,
+    val categories: List<CategoryDto>,
+)
+
+@Serializable
+class CategoryDto(
+    val id: String,
+    val name: String,
 )
 
 @Serializable
@@ -113,40 +138,12 @@ class ReleaseDto(
         val number = chapter.chapter.removeSuffix(".00")
         url = "$mangaUrl/$number#$id"
         name = "$number$title"
-        date_upload = createdAt?.let {
-            Instant.parseOrNull(it)?.toEpochMilliseconds()
-        } ?: 0L
+        chapterNumber = chapter.chapter.toFloatOrNull() ?: -1F
+        dateUpload = Instant.tryParse(createdAt)
     }
 }
 
 // Pages
-
-@Serializable
-class PageListDto(
-    @SerialName("storage_key") val storageKey: String,
-    val pages: List<PageDto>,
-)
-
-@Serializable
-class PageDto(
-    val url: String,
-    val order: Int,
-)
-
-@Serializable
-class UnlockDto(
-    val token: String,
-)
-
-@Serializable
-class EncryptedResponseDto(
-    val v: Int,
-    val epk: String,
-    val e: Int,
-    val iv: String,
-    val ct: String,
-    val tag: String,
-)
 
 // common
 

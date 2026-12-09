@@ -4,22 +4,29 @@ import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.firstInstance
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.sha256
+import keiyoushi.utils.sha512
 import keiyoushi.utils.string
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.HttpUrl
@@ -27,7 +34,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import java.io.IOException
-import java.security.MessageDigest
 
 @Source
 abstract class MagazinePocket :
@@ -39,6 +45,7 @@ abstract class MagazinePocket :
     private val preferences by getPreferencesLazy()
 
     override fun Headers.Builder.configureHeaders() = set("X-Manga-Platform", "3")
+        .set("X-Manga-Is-Crawler", "false")
 
     override fun OkHttpClient.Builder.configureClient() = apply {
         addInterceptor(ImageInterceptor())
@@ -52,7 +59,7 @@ abstract class MagazinePocket :
         }
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getRanking("30", page)
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getRanking("30", page)
 
     private suspend fun getRanking(rankingId: String, page: Int): MangasPage {
         val offset = (page - 1) * pageLimit
@@ -69,7 +76,7 @@ abstract class MagazinePocket :
 
         val hasNextPage = titleIds.size > pageLimit
         val detailsUrl = "$apiUrl/title/list".toHttpUrl().newBuilder()
-            .addQueryParameter("title_id_list", titleIds.take(pageLimit).joinToString())
+            .addQueryParameter("title_id_list", titleIds.take(pageLimit).joinToString(","))
             .build()
 
         val result = hashedGet(detailsUrl).parseAs<TitleListResponse>()
@@ -77,7 +84,7 @@ abstract class MagazinePocket :
         return MangasPage(mangas, hasNextPage)
     }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val result = hashedGet("$apiUrl/web/title/weekly".toHttpUrl()).parseAs<TitleListResponse>()
         val mangas = result.titleList
             .sortedByDescending { it.episodeFreeUpdated }
@@ -121,7 +128,7 @@ abstract class MagazinePocket :
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl/title/${manga.url.substringAfterLast("/")}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -140,7 +147,7 @@ abstract class MagazinePocket :
             val result = title.await()
             if (result.genreIdList.isNullOrEmpty()) return@async result.toSManga(null)
             val url = "$apiUrl/genre/list".toHttpUrl().newBuilder()
-                .addQueryParameter("genre_id_list", result.genreIdList.joinToString())
+                .addQueryParameter("genre_id_list", result.genreIdList.joinToString(","))
                 .build()
 
             val genres = hashedGet(url).parseAs<GenreListResponse>().genreList.joinToString { it.genreName }
@@ -153,13 +160,19 @@ abstract class MagazinePocket :
             val episodeIds = title.await().episodeIdList
             if (episodeIds.isNullOrEmpty()) return@async emptyList()
 
-            val episodeIdList = episodeIds.joinToString()
-            val body = FormBody.Builder()
-                .add("episode_id_list", episodeIdList)
-                .build()
+            val clientId = getClientId()
+            val episodes = mutableListOf<Episode>()
+            for (ids in episodeIds.chunked(50)) {
+                val episodeIdList = ids.joinToString(",")
+                val body = FormBody.Builder()
+                    .add("episode_id_list", episodeIdList)
+                    .build()
 
-            client.post("$apiUrl/episode/list", hashedHeaders(mapOf("episode_id_list" to episodeIdList)), body)
-                .parseAs<EpisodeListResponse>().episodeList
+                episodes += client.post("$apiUrl/episode/list", hashedHeaders(mapOf("episode_id_list" to episodeIdList), clientId), Fetch.XHR, body)
+                    .parseAs<EpisodeListResponse>().episodeList
+            }
+
+            episodes
                 .filter { !hideLocked || !it.isLocked }
                 .map { it.toSChapter() }
                 .reversed()
@@ -178,7 +191,7 @@ abstract class MagazinePocket :
             .addQueryParameter("episode_id", chapter.url)
             .build()
 
-        val result = hashedGet(url).parseAs<ViewerApiResponse>()
+        val result = hashedGet(url, getClientId()).parseAs<ViewerApiResponse>()
         return result.pageList.mapIndexed { index, imageUrl ->
             Page(index, imageUrl = "$imageUrl#${result.scrambleSeed}:${result.titleId}:${result.episodeId}")
         }
@@ -190,27 +203,45 @@ abstract class MagazinePocket :
         }
 
         val joinedParams = paramStrings.joinToString(",")
-        val hash1 = joinedParams.hash("SHA-256")
+        val hash1 = joinedParams.sha256().toHexString()
         val cookieHash = getHashedParam(birthday, expires)
         val finalString = "$hash1$cookieHash"
-        return finalString.hash("SHA-512")
+        return finalString.sha512().toHexString()
     }
 
     private fun getHashedParam(key: String, value: String): String {
-        val keyHash = key.hash("SHA-256")
-        val valueHash = value.hash("SHA-512")
+        val keyHash = key.sha256().toHexString()
+        val valueHash = value.sha512().toHexString()
         return "${keyHash}_$valueHash"
     }
 
-    private fun String.hash(algorithm: String): String = MessageDigest.getInstance(algorithm).digest(this.toByteArray()).toHexString()
-
-    private fun hashedHeaders(params: Map<String, String>): Headers = headersBuilder()
+    private fun hashedHeaders(params: Map<String, String>, clientId: String? = null): Headers = headersBuilder()
         .set("X-Manga-Hash", generateHash(params))
+        .apply { if (clientId != null) set("X-Manga-Client-Id", clientId) }
         .build()
 
-    private suspend fun hashedGet(url: HttpUrl): Response {
+    private suspend fun hashedGet(url: HttpUrl, clientId: String? = null): Response {
         val queryParams = url.queryParameterNames.associateWith { url.queryParameter(it)!! }
-        return client.get(url, hashedHeaders(queryParams))
+        return client.get(url, hashedHeaders(queryParams, clientId), Fetch.XHR)
+    }
+
+    // Logged in: the account's user_id. Logged out: "0".
+    private suspend fun getClientId(): String {
+        val userId = try {
+            hashedGet("$apiUrl/account".toHttpUrl()).parseAs<JsonElement>().findUserId()
+        } catch (e: Exception) {
+            null
+        }
+        return userId ?: "0"
+    }
+
+    private fun JsonElement.findUserId(): String? = when (this) {
+        is JsonObject -> {
+            (this["user_id"] as? JsonPrimitive)?.contentOrNull
+                ?: values.firstNotNullOfOrNull { it.findUserId() }
+        }
+        is JsonArray -> firstNotNullOfOrNull { it.findUserId() }
+        else -> null
     }
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {

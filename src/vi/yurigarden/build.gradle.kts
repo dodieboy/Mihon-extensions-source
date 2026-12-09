@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "YuriGarden"
-    versionCode = 12
+    versionCode = 15
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
 
     source {
         lang = "vi"
@@ -18,8 +17,4 @@ keiyoushi {
     deeplink {
         path("/comic/..*")
     }
-}
-
-dependencies {
-    implementation(project(":lib:cryptoaes"))
 }

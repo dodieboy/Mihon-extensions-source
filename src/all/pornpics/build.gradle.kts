@@ -8,14 +8,18 @@ keiyoushi {
     name = "PornPics"
     versionCode = 3
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.4"
 
-    listOf("en", "zh").forEach { langCode ->
+    listOf("en", "zh", "es", "de", "fr", "it", "ru", "ja").forEach { langCode ->
         source {
             lang = langCode
             baseUrl = "https://www.pornpics.com"
             if (langCode == "en") id = 1459635082044256286L
         }
+    }
+
+    deeplink {
+        path("/galleries/..*")
+        path("/.*/galleries/..*")
     }
 }
 

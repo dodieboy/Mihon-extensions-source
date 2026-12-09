@@ -1,48 +1,56 @@
 package eu.kanade.tachiyomi.extension.en.weebcentral
 
-import eu.kanade.tachiyomi.network.GET
+import android.content.SharedPreferences
+import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
+import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.DEFAULT_CACHE_CONTROL
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
+import keiyoushi.utils.getPreferencesLazy
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonElement
-import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.nodes.Element
+import kotlin.text.replace
+import kotlin.text.trim
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 @Source
-abstract class WeebCentral : KeiSource() {
+abstract class WeebCentral :
+    KeiSource(),
+    ConfigurableSource {
     private val baseUrlHost by lazy { baseUrl.toHttpUrl().host }
+
+    private val preferences: SharedPreferences by getPreferencesLazy()
 
     override fun OkHttpClient.Builder.configureClient() = apply {
         rateLimit(1, 2.seconds) { it.host == baseUrlHost }
     }
 
-    // Origin causes some thumbnails to mismatch
-    override fun Headers.Builder.configureHeaders() = removeAll("Origin")
-
     // ============================== Popular ===============================
 
-    override suspend fun getPopularManga(page: Int): MangasPage = getSearchMangaList(page, "", defaultFilterList(SortFilter("Popularity")))
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getSearchMangaList(page, "", defaultFilterList(SortFilter("Popularity")))
 
     // =============================== Latest ===============================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = getSearchMangaList(page, "", defaultFilterList(SortFilter("Latest Updates")))
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getSearchMangaList(page, "", defaultFilterList(SortFilter("Latest Updates")))
 
     // =============================== Search ===============================
 
@@ -58,10 +66,10 @@ abstract class WeebCentral : KeiSource() {
             addQueryParameter("display_mode", "Full Display")
         }.build()
 
-        val document = client.get(url).asJsoup()
+        val document = client.get(url, Fetch.DOCUMENT).asJsoup()
         val mangas = document.select("article > section > a").map { element ->
             SManga.create().apply {
-                thumbnail_url = element.sourceImg()
+                thumbnailUrl = element.sourceImg()
                 title = element.selectFirst("div:not([class]):last-child")!!.text()
                 setUrlWithoutDomain(element.attr("abs:href"))
             }
@@ -80,7 +88,7 @@ abstract class WeebCentral : KeiSource() {
         }
 
         return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false)
-            .manga
+            .manga()
             .apply {
                 initialized = true
             }
@@ -92,7 +100,7 @@ abstract class WeebCentral : KeiSource() {
 
     // =========================== Manga Updates ============================
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
@@ -108,18 +116,18 @@ abstract class WeebCentral : KeiSource() {
     }
 
     private suspend fun getMangaDetails(manga: SManga): SManga {
-        val document = client.get(baseUrl + manga.url).asJsoup()
+        val document = client.get(baseUrl + manga.url, Fetch.DOCUMENT).asJsoup()
 
         return SManga.create().apply {
             with(document.select("section[x-data] > section")[0]) {
-                thumbnail_url = sourceImg()
+                thumbnailUrl = sourceImg()
                 author = select("ul > li:has(strong:contains(Author)) > span > a").joinToString { it.text() }
                 genre = select("ul > li:has(strong:contains(Tag),strong:contains(Type)) a").joinToString { it.text() }
                 status = selectFirst("ul > li:has(strong:contains(Status)) > a").parseStatus()
             }
 
             with(document.select("section[x-data] > section")[1]) {
-                title = selectFirst("h1")!!.text()
+                title = cleanTitleIfNeeded(selectFirst("h1")!!.text())
 
                 description = buildString {
                     selectFirst("li:has(strong:contains(Description)) > p")?.text()?.let {
@@ -161,8 +169,8 @@ abstract class WeebCentral : KeiSource() {
 
     override val supportsRelatedMangas get() = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
-        val document = client.get(baseUrl + manga.url).asJsoup()
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
+        val document = client.get(baseUrl + manga.url, Fetch.DOCUMENT).asJsoup()
 
         val currentId = document.location().toHttpUrl().pathSegments[1]
         val coverTemplate = document.sourceImg()
@@ -171,14 +179,14 @@ abstract class WeebCentral : KeiSource() {
             SManga.create().apply {
                 val seriesId = element.attr("abs:href").toHttpUrl().pathSegments[1]
                 title = element.text()
-                thumbnail_url = coverTemplate?.replace(currentId, seriesId)
+                thumbnailUrl = coverTemplate?.replace(currentId, seriesId)
                 setUrlWithoutDomain(element.attr("abs:href"))
             }
         }
 
         val recommendations = document.select("section:has(> h2 strong:contains(Recommendations)) li.glide__slide > a").map { element ->
             SManga.create().apply {
-                thumbnail_url = element.sourceImg()
+                thumbnailUrl = element.sourceImg()
                 title = element.selectFirst("div.truncate")!!.text()
                 setUrlWithoutDomain(element.attr("abs:href"))
             }
@@ -187,19 +195,19 @@ abstract class WeebCentral : KeiSource() {
         return relatedSeries + recommendations
     }
 
-    private fun Element?.parseStatus(): Int = when (this?.text()?.lowercase()) {
-        "ongoing" -> SManga.ONGOING
-        "complete" -> SManga.COMPLETED
-        "hiatus" -> SManga.ON_HIATUS
-        "canceled" -> SManga.CANCELLED
-        else -> SManga.UNKNOWN
+    private fun Element?.parseStatus(): SManga.Status = when (this?.text()?.lowercase()) {
+        "ongoing" -> SManga.Status.ONGOING
+        "complete" -> SManga.Status.COMPLETED
+        "hiatus" -> SManga.Status.ON_HIATUS
+        "canceled" -> SManga.Status.CANCELLED
+        else -> SManga.Status.UNKNOWN
     }
 
     private suspend fun getChapterList(manga: SManga): List<SChapter> {
         val seriesId = (baseUrl + manga.url).toHttpUrl().pathSegments[1]
         val url = "$baseUrl/series/$seriesId/full-chapter-list"
 
-        val document = client.get(url).asJsoup()
+        val document = client.get(url, Fetch.DOCUMENT).asJsoup()
 
         // Descending
         val chapters = document.select("div[x-data] > a")
@@ -210,9 +218,9 @@ abstract class WeebCentral : KeiSource() {
                 name = element.selectFirst("span.flex > span")!!.text().also { useIndexing = seasonRegex.find(it) != null }
                 setUrlWithoutDomain(element.attr("abs:href"))
                 element.selectFirst("time[datetime]")?.also {
-                    date_upload = Instant.parseOrNull(it.attr("datetime"))?.toEpochMilliseconds() ?: 0L
+                    dateUpload = Instant.parseOrNull(it.attr("datetime"))?.toEpochMilliseconds() ?: 0L
                 }
-                if (useIndexing) chapter_number = (chapters.size - index).toFloat()
+                if (useIndexing) chapterNumber = (chapters.size - index).toFloat()
 
                 val isOfficial = element.select("img").any { it.attr("src").lowercase().contains("official") }
                 scanlator = if (isOfficial) "Official" else "Unknown"
@@ -233,22 +241,39 @@ abstract class WeebCentral : KeiSource() {
             ?.toString()
             ?: (baseUrl + chapter.url)
 
-        val document = client.get(newUrl).asJsoup()
+        val document = client.get(newUrl, Fetch.DOCUMENT).asJsoup()
         return document.select("section[x-data~=scroll] > img").mapIndexed { index, element ->
             Page(index, imageUrl = element.attr("abs:src"))
         }
     }
 
-    override fun imageRequest(page: Page): Request {
+    override fun getImageRequest(page: Page): Request {
         val imgHeaders = headersBuilder().apply {
-            add("Accept", "image/avif,image/webp,*/*")
             add("Host", page.imageUrl!!.toHttpUrl().host)
         }.build()
 
-        return GET(page.imageUrl!!, imgHeaders)
+        return Request.Builder()
+            .url(page.imageUrl!!)
+            .headers(imgHeaders)
+            .cacheControl(DEFAULT_CACHE_CONTROL)
+            .build()
+    }
+
+    override fun setupPreferenceScreen(screen: PreferenceScreen) {
+        SwitchPreferenceCompat(screen.context).apply {
+            key = PREF_CLEAN_TITLE
+            title = "Clean title"
+            summary = "Removes extra brackets or parentheses in title"
+            setDefaultValue(PREF_CLEAN_TITLE_DEFAULT)
+        }.let(screen::addPreference)
     }
 
     // ============================= Utilities ==============================
+
+    private val cleanTitle: Boolean
+        get() = preferences.getBoolean(PREF_CLEAN_TITLE, PREF_CLEAN_TITLE_DEFAULT)
+
+    private fun cleanTitleIfNeeded(title: String): String = if (cleanTitle) title.replace(BRACKET_REGEX, "").trim() else title.trim()
 
     private fun Element.sourceImg(): String? = selectFirst("source")?.attr("srcset")?.replace("small", "normal")
         ?: selectFirst("img")?.attr("abs:src")
@@ -273,5 +298,10 @@ abstract class WeebCentral : KeiSource() {
         private val excludedSearchCharacters = "[!#:(),-]".toRegex()
 
         private val seasonRegex = Regex("""(Season|S)\s*\d+""", RegexOption.IGNORE_CASE)
+
+        private val BRACKET_REGEX = Regex("""(\([^()]*\)|\[[^\[\]]*])\s*$""")
+
+        private const val PREF_CLEAN_TITLE = "pref_clean_title"
+        private const val PREF_CLEAN_TITLE_DEFAULT = false
     }
 }

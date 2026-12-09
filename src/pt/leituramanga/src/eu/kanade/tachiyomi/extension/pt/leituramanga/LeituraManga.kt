@@ -1,15 +1,16 @@
 package eu.kanade.tachiyomi.extension.pt.leituramanga
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.parseAs
@@ -22,7 +23,6 @@ import kotlin.time.Duration.Companion.seconds
 
 @Source
 abstract class LeituraManga : KeiSource() {
-
     private val apiUrl = "https://api.leituramanga.net"
 
     private val cdnUrl = "https://cdn.leituramanga.net"
@@ -48,14 +48,14 @@ abstract class LeituraManga : KeiSource() {
 
     // ================= Popular ==================
 
-    override suspend fun getPopularManga(page: Int): MangasPage = parseMangaList("$apiUrl/api/manga/?sort=view&limit=24&page=$page")
+    override suspend fun getPopularMangaList(page: Int): MangasPage = parseMangaList("$apiUrl/api/manga/?sort=view&limit=24&page=$page")
 
     // ================= Latest ==================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = parseMangaList("$apiUrl/api/manga/?sort=time&limit=24&page=$page")
+    override suspend fun getLatestMangaList(page: Int): MangasPage = parseMangaList("$apiUrl/api/manga/?sort=time&limit=24&page=$page")
 
     private suspend fun parseMangaList(url: String): MangasPage {
-        val result = client.get(url).parseAs<MangaResponseDto<MangaListDto>>()
+        val result = client.get(url, Fetch.XHR).parseAs<MangaResponseDto<MangaListDto>>()
         val mangas = result.data.data.map { it.toSManga(cdnUrl) }
         val hasNext = result.data.pagination.let { it.page < it.totalPage }
         return MangasPage(mangas, hasNext)
@@ -105,13 +105,13 @@ abstract class LeituraManga : KeiSource() {
 
     // ================= Details ==================
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(getMangaUrl(manga)).asJsoup()
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
 
         manga.apply {
             title = document.selectFirst("h1")!!.text()
@@ -120,11 +120,11 @@ abstract class LeituraManga : KeiSource() {
             genre = document.select("h2 + div > a[href*=genre]").joinToString { it.text() }
 
             status = when (document.selectFirst("h2:contains(Informações) +div p:contains(Status)")?.text()?.substringAfter(":")?.trim()?.lowercase()) {
-                "Em breve", "Em andamento" -> SManga.ONGOING
-                "Completo" -> SManga.COMPLETED
-                "Cancelado" -> SManga.CANCELLED
-                "Em pausa" -> SManga.ON_HIATUS
-                else -> SManga.UNKNOWN
+                "Em breve", "Em andamento" -> SManga.Status.ONGOING
+                "Completo" -> SManga.Status.COMPLETED
+                "Cancelado" -> SManga.Status.CANCELLED
+                "Em pausa" -> SManga.Status.ON_HIATUS
+                else -> SManga.Status.UNKNOWN
             }
 
             setUrlWithoutDomain(document.location())
@@ -142,7 +142,7 @@ abstract class LeituraManga : KeiSource() {
         val slug = document.location().toHttpUrl().pathSegments.last { it.isNotEmpty() }
 
         // Using the exact limit from the frontend so we get the 80/min limit instead of the default 3/min limit
-        val result = client.get("$apiUrl/api/chapter/get-by-manga-id?mangaId=$mangaId&page=1&limit=9007199254740991")
+        val result = client.get("$apiUrl/api/chapter/get-by-manga-id?mangaId=$mangaId&page=1&limit=9007199254740991", Fetch.XHR)
             .parseAs<MangaResponseDto<ChapterListDto>>()
 
         return SMangaUpdate(manga, result.data.data.map { it.toSChapter(slug) })
@@ -151,7 +151,7 @@ abstract class LeituraManga : KeiSource() {
     // ================= Pages ==================
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val dto = client.get(getChapterUrl(chapter)).extractNextJs<ChapterPageDto> {
+        val dto = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).extractNextJs<ChapterPageDto> {
             val chapter = (it as? JsonObject)?.get("chapter") as? JsonObject
             chapter?.containsKey("images") == true
         } ?: throw IOException("Páginas não encontradas")

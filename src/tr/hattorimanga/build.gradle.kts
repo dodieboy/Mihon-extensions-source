@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Hattori Manga"
-    versionCode = 44
+    versionCode = 1
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.4"
 
     source {
         lang = "tr"

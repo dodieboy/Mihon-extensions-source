@@ -6,15 +6,14 @@ plugins {
 
 keiyoushi {
     name = "Top Truyen"
-    versionCode = 38
+    versionCode = 43
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.6"
     theme = "wpcomics"
 
     source {
         lang = "vi"
         baseUrl {
-            custom("https://www.toptruyenzonek.com")
+            custom("https://www.toptruyenzone15.com")
         }
     }
 }

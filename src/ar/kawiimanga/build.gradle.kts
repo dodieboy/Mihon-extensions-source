@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "Kawii Manga"
-    versionCode = 1
+    versionCode = 5
     contentWarning = ContentWarning.SAFE
-    libVersion = "1.6"
 
     source {
         baseUrl = "https://kawaiimanga.org"
@@ -16,6 +15,6 @@ keiyoushi {
     }
 
     deeplink {
-        path("/.*/..*")
+        path("/manga/..*")
     }
 }

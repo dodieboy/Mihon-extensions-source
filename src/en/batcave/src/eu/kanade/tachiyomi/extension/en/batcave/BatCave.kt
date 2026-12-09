@@ -2,15 +2,16 @@ package eu.kanade.tachiyomi.extension.en.batcave
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
@@ -20,7 +21,6 @@ import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import okhttp3.FormBody
-import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -37,15 +37,8 @@ abstract class BatCave : KeiSource() {
         addInterceptor(DleGuardResolver.interceptor(baseUrl))
     }
 
-    override fun Headers.Builder.configureHeaders(): Headers.Builder = apply {
-        set("Sec-Fetch-Dest", "document")
-        set("Sec-Fetch-Mode", "navigate")
-        set("Sec-Fetch-Site", "none")
-        set("Sec-Fetch-User", "?1")
-    }
-
     // ============================== Popular ==============================
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val url = baseUrl.toHttpUrl().newBuilder().apply {
             addPathSegment("comix")
             if (page > 1) {
@@ -61,11 +54,11 @@ abstract class BatCave : KeiSource() {
             .add("set_direction_sort", "dle_direction_cat_1")
             .build()
 
-        return parseSearchMangas(client.post(url, body))
+        return parseSearchMangas(client.post(url, Fetch.DOCUMENT, body))
     }
 
     // ============================== Latest ===============================
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val url = baseUrl.toHttpUrl().newBuilder().apply {
             if (page > 1) {
                 addPathSegments("page/$page")
@@ -73,7 +66,7 @@ abstract class BatCave : KeiSource() {
             }
         }.build()
 
-        val document = client.get(url).asJsoup()
+        val document = client.get(url, Fetch.DOCUMENT).asJsoup()
 
         val entries = document.select("#content-load > .latest.grid-item").mapNotNull { element ->
             SManga.create().apply {
@@ -82,7 +75,7 @@ abstract class BatCave : KeiSource() {
                     setUrlWithoutDomain(absUrl("href"))
                     title = ownText()
                 }
-                thumbnail_url = element.selectFirst(".latest__img img")?.absUrl("src")
+                thumbnailUrl = posterUrl(this.url)
             }
         }
 
@@ -103,7 +96,7 @@ abstract class BatCave : KeiSource() {
                 }
                 addPathSegment("")
             }.build()
-            return parseSearchMangas(client.get(url))
+            return parseSearchMangas(client.get(url, Fetch.DOCUMENT))
         }
 
         var filtersApplied = false
@@ -138,7 +131,7 @@ abstract class BatCave : KeiSource() {
             .add("set_direction_sort", "dle_direction_xfilter")
             .build()
 
-        return parseSearchMangas(client.post(url, body))
+        return parseSearchMangas(client.post(url, Fetch.DOCUMENT, body))
     }
 
     private fun parseSearchMangas(response: Response): MangasPage {
@@ -150,7 +143,7 @@ abstract class BatCave : KeiSource() {
                     setUrlWithoutDomain(absUrl("href"))
                     title = ownText()
                 }
-                thumbnail_url = element.selectFirst(".readed__img img")?.absUrl("data-src")
+                thumbnailUrl = posterUrl(url)
             }
         }
         val hasNextPage = document.selectFirst("div.pagination__pages")
@@ -164,23 +157,23 @@ abstract class BatCave : KeiSource() {
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.host != baseUrl.toHttpUrl().host) return null
         url.pathSegments.firstOrNull() ?: return null
-        return parseMangaDetails(client.get(url).asJsoup())
+        return parseMangaDetails(client.get(url, Fetch.DOCUMENT).asJsoup())
     }
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val doc = client.get(getMangaUrl(manga)).asJsoup()
+        val doc = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
         return SMangaUpdate(parseMangaDetails(doc), parseChapterList(doc))
     }
 
     private fun parseMangaDetails(doc: Document): SManga = SManga.create().apply {
         setUrlWithoutDomain(doc.location())
         title = doc.selectFirst("header.page__header h1")!!.text()
-        thumbnail_url = doc.selectFirst("div.page__poster img")?.absUrl("src")
+        thumbnailUrl = doc.selectFirst("div.page__poster img")?.absUrl("src")
 
         description = buildString {
             doc.getPageListItem("Publisher")?.let {
@@ -201,9 +194,9 @@ abstract class BatCave : KeiSource() {
             add("Comic")
         }.joinToString()
         status = when (doc.selectFirst(".page__list > li:has(> div:contains(Release type))")?.ownText()?.trim()) {
-            "Ongoing" -> SManga.ONGOING
-            "Completed" -> SManga.COMPLETED
-            else -> SManga.UNKNOWN
+            "Ongoing" -> SManga.Status.ONGOING
+            "Completed" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
         }
 
         doc.selectFirst(".page__similar-panel.is-active")?.select(".scroller-2 a.poster")?.let { anchor ->
@@ -211,8 +204,7 @@ abstract class BatCave : KeiSource() {
                 val similar = anchor.mapNotNull {
                     val title = it.selectFirst(".poster__title")?.text()?.takeIf { str -> str.isNotBlank() }
                     val url = it.attr("href").takeIf { str -> str.isNotBlank() }
-                    val thumb = it.selectFirst("img")?.attr("data-src")
-                    if (title != null && url != null) RelatedComic(title, url, thumb) else null
+                    if (title != null && url != null) RelatedComic(title, url) else null
                 }
 
                 put("similarComics", similar.toJsonElement())
@@ -234,8 +226,8 @@ abstract class BatCave : KeiSource() {
             SChapter.create().apply {
                 url = "/reader/${data.comicId}/${chap.id}${data.xhash}"
                 name = chap.title
-                chapter_number = chap.number
-                date_upload = dateFormat.tryParseDate(chap.date)
+                chapterNumber = chap.number
+                dateUpload = dateFormat.tryParseDate(chap.date)
             }
         }
     }
@@ -245,14 +237,14 @@ abstract class BatCave : KeiSource() {
     // ============================== Related ==============================
     override val supportsRelatedMangas get() = true
 
-    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> {
+    override suspend fun getRelatedMangaList(manga: SManga): List<SManga> {
         val related = manga.memo["similarComics"]
 
         return related?.parseAs<List<RelatedComic>>()?.map {
             SManga.create().apply {
                 title = it.name
-                thumbnail_url = "$baseUrl${it.thumbnail}"
                 setUrlWithoutDomain(it.url)
+                thumbnailUrl = posterUrl(url)
             }
         } ?: emptyList()
     }
@@ -266,7 +258,7 @@ abstract class BatCave : KeiSource() {
             chapterId = id,
         ).toJsonRequestBody()
 
-        val response = client.post("$baseUrl/engine/ajax/controller.php?mod=api&action=reader/getChapterData", body)
+        val response = client.post("$baseUrl/engine/ajax/controller.php?mod=api&action=reader/getChapterData", Fetch.XHR, body)
         val data = response.parseAs<ChapterApiResponse>().data
         return data.images.mapIndexed { idx, img ->
             val imageUrl = if (img.startsWith("http")) img.trim() else baseUrl + img.trim()
@@ -278,7 +270,7 @@ abstract class BatCave : KeiSource() {
     override val supportsFilterFetching = true
 
     override suspend fun fetchFilterData(): JsonElement {
-        val doc = client.get("$baseUrl/comix/").asJsoup()
+        val doc = client.get("$baseUrl/comix/", Fetch.DOCUMENT).asJsoup()
         val script = doc.selectFirst("script:containsData(window.__XFILTER__)")?.data()
             ?: error("Filter data not found")
 
@@ -316,6 +308,9 @@ abstract class BatCave : KeiSource() {
         ?.selectFirst("> a")
         ?.text()
         ?.takeIf { it.isNotBlank() }
+
+    // List pages only have 64x96 to 142x212 previews; the full poster is keyed by the comic id.
+    private fun posterUrl(mangaUrl: String) = "$baseUrl/uploads/posts/hd/${mangaUrl.substringAfterLast('/').substringBefore('-')}.webp"
 
     companion object {
         private val intRegex = Regex("""^\d+""")

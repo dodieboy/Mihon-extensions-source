@@ -8,7 +8,6 @@ keiyoushi {
     name = "Shirai Scans"
     versionCode = 1
     contentWarning = ContentWarning.MIXED
-    libVersion = "1.4"
 
     source {
         lang = "pt-BR"

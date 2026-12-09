@@ -1,16 +1,18 @@
 package eu.kanade.tachiyomi.extension.pt.mangeek
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.utils.md5
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.toJsonElement
 import keiyoushi.utils.toJsonRequestBody
@@ -18,8 +20,6 @@ import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.Locale
 
 @Source
@@ -31,12 +31,12 @@ abstract class ManGeek : KeiSource() {
 
     private val apiUrl = "http://geekstations.com.br/api/v2/pt".toHttpUrl()
 
-    override suspend fun getPopularManga(page: Int): MangasPage = MangasPage(
+    override suspend fun getPopularMangaList(page: Int): MangasPage = MangasPage(
         fetchHome().catalogMangas().map { it.toSManga() },
         hasNextPage = false,
     )
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = MangasPage(
+    override suspend fun getLatestMangaList(page: Int): MangasPage = MangasPage(
         fetchHome().news
             .map { it.manga }
             .distinctBy { it.id }
@@ -49,17 +49,19 @@ abstract class ManGeek : KeiSource() {
         val includedTags = filters.includedTags()
 
         if (normalizedQuery.isBlank() && includedTags.isEmpty()) {
-            return getPopularManga(page)
+            return getPopularMangaList(page)
         }
 
         val mangas = if (normalizedQuery.isBlank()) {
             client.post(
                 signedUrl("discover"),
+                Fetch.XHR,
                 TagsBody(includedTags).toJsonRequestBody(),
             ).parseAs<List<MangaDto>>()
         } else {
             client.post(
                 signedUrl("search", normalizedQuery),
+                Fetch.XHR,
                 TagsBody(includedTags).toJsonRequestBody(),
             ).parseAs<List<MangaDto>>()
         }
@@ -70,7 +72,7 @@ abstract class ManGeek : KeiSource() {
         )
     }
 
-    private suspend fun fetchHome(): HomeDto = client.get(signedUrl("home")).parseAs<HomeDto>()
+    private suspend fun fetchHome(): HomeDto = client.get(signedUrl("home"), Fetch.XHR).parseAs<HomeDto>()
 
     override val supportsFilterFetching get() = true
 
@@ -89,20 +91,20 @@ abstract class ManGeek : KeiSource() {
 
         val manga = SManga.create().apply { this.url = id }
 
-        return fetchMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false)
-            .manga
+        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false)
+            .manga()
             .apply { initialized = true }
     }
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl/manga/${manga.url}"
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val dto = client.get(signedUrl("manga", manga.url)).parseAs<MangaDto>()
+        val dto = client.get(signedUrl("manga", manga.url), Fetch.XHR).parseAs<MangaDto>()
 
         return SMangaUpdate(
             manga = dto.toSManga(details = true),
@@ -125,12 +127,12 @@ abstract class ManGeek : KeiSource() {
         return fetchChapterPages("mirror", chapter.url)
     }
 
-    private suspend fun fetchChapterPages(route: String, chapterId: String): List<Page> = client.get(signedUrl(route, chapterId)).parseAs<ChapterPagesDto>().toPageList()
+    private suspend fun fetchChapterPages(route: String, chapterId: String): List<Page> = client.get(signedUrl(route, chapterId), Fetch.XHR).parseAs<ChapterPagesDto>().toPageList()
 
     private fun signedUrl(route: String, input: String? = null): HttpUrl {
         val nonce = System.currentTimeMillis().toString(16).uppercase(Locale.ROOT)
         val signatureInput = input ?: nonce
-        val key = md5("M<$signatureInput#MANG33K>D")
+        val key = "M<$signatureInput#MANG33K>D".md5().toHexString()
 
         return apiUrl.newBuilder()
             .addPathSegment(route)
@@ -139,8 +141,4 @@ abstract class ManGeek : KeiSource() {
             .addPathSegment(key)
             .build()
     }
-
-    private fun md5(value: String): String = MessageDigest.getInstance("MD5")
-        .digest(value.toByteArray(StandardCharsets.UTF_8))
-        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }

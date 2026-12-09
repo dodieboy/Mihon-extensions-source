@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "HentaiHere"
-    versionCode = 0
+    versionCode = 2
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         lang = "en"
@@ -17,6 +16,9 @@ keiyoushi {
 
     deeplink {
         host("hentaihere.com")
-        path("/m/S..*")
+        path("/doujinshi/..*")
+        path("/original/..*")
+        path("/imageset/..*")
+        path("/m/..*")
     }
 }

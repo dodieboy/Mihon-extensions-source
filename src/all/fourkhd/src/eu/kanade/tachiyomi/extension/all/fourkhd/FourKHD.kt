@@ -1,14 +1,15 @@
 package eu.kanade.tachiyomi.extension.all.fourkhd
 
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.parseAs
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
@@ -33,7 +34,7 @@ abstract class FourKHD : KeiSource() {
 
     // ========================= Popular =========================
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val requestUrl = apiUrl.newBuilder()
             .addQueryParameter("rest_route", "/wp/v2/posts")
             .addQueryParameter("page", page.toString())
@@ -41,12 +42,12 @@ abstract class FourKHD : KeiSource() {
             .addQueryParameter("_embed", "1")
             .addQueryParameter("orderby", "modified")
             .build()
-        return postsToMangaPage(client.get(requestUrl))
+        return postsToMangaPage(client.get(requestUrl, Fetch.XHR))
     }
 
     // ========================= Latest =========================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage {
+    override suspend fun getLatestMangaList(page: Int): MangasPage {
         val requestUrl = apiUrl.newBuilder()
             .addQueryParameter("rest_route", "/wp/v2/posts")
             .addQueryParameter("page", page.toString())
@@ -54,7 +55,7 @@ abstract class FourKHD : KeiSource() {
             .addQueryParameter("_embed", "1")
             .addQueryParameter("orderby", "date")
             .build()
-        return postsToMangaPage(client.get(requestUrl))
+        return postsToMangaPage(client.get(requestUrl, Fetch.XHR))
     }
 
     // ========================= Search =========================
@@ -71,7 +72,7 @@ abstract class FourKHD : KeiSource() {
             builder.addQueryParameter("search", query)
         }
 
-        return postsToMangaPage(client.get(builder.build()))
+        return postsToMangaPage(client.get(builder.build(), Fetch.XHR))
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
@@ -81,7 +82,7 @@ abstract class FourKHD : KeiSource() {
             .addQueryParameter("slug", slug)
             .addQueryParameter("_embed", "1")
             .build()
-        return postsToMangaPage(client.get(requestUrl)).mangas.firstOrNull()
+        return postsToMangaPage(client.get(requestUrl, Fetch.XHR)).mangas.firstOrNull()
     }
 
     private fun postsToMangaPage(response: Response): MangasPage {
@@ -98,13 +99,13 @@ abstract class FourKHD : KeiSource() {
 
     override fun getMangaUrl(manga: SManga): String = frontendPostUrl(manga.url)
 
-    override suspend fun fetchMangaUpdate(
+    override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val response = client.get(postByPathRequestUrl(manga.url, manga.memo))
+        val response = client.get(postByPathRequestUrl(manga.url, manga.memo), Fetch.XHR)
         val post = parseSinglePost(response) ?: throw Exception("Missing post details from API")
 
         val id = post.id
@@ -114,8 +115,8 @@ abstract class FourKHD : KeiSource() {
             val path = post.linkPath()
             this.title = title
             genre = post.genreText()
-            thumbnail_url = post.thumbnailUrl()
-            status = SManga.COMPLETED
+            thumbnailUrl = post.thumbnailUrl()
+            status = SManga.Status.COMPLETED
             setUrlWithoutDomain(path)
             memo = buildJsonObject { put("post_id", id) }
         }
@@ -124,9 +125,9 @@ abstract class FourKHD : KeiSource() {
             SChapter.create().apply {
                 setUrlWithoutDomain(post.linkPath())
                 memo = buildJsonObject { put("post_id", post.id) }
-                chapter_number = 1f
+                chapterNumber = 1f
                 name = "Gallery"
-                date_upload = parseDate(post.date)
+                dateUpload = parseDate(post.date)
             },
         )
 
@@ -140,7 +141,7 @@ abstract class FourKHD : KeiSource() {
     // ========================= Pages =========================
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val response = client.get(postByPathRequestUrl(chapter.url, chapter.memo))
+        val response = client.get(postByPathRequestUrl(chapter.url, chapter.memo), Fetch.XHR)
         val apiImageUrls = parseSinglePost(response)
             ?.contentRendered()
             ?.let(::extractImageUrlsFromHtml)
@@ -206,9 +207,9 @@ abstract class FourKHD : KeiSource() {
 
         return SManga.create().apply {
             this.title = title
-            thumbnail_url = thumbnailUrl()
+            thumbnailUrl = thumbnailUrl()
             genre = genreText()
-            status = SManga.COMPLETED
+            status = SManga.Status.COMPLETED
             setUrlWithoutDomain(path)
             memo = buildJsonObject { put("post_id", id) }
             initialized = true
@@ -225,8 +226,8 @@ abstract class FourKHD : KeiSource() {
         .orEmpty()
         .ifBlank { "/" }
 
-    private fun PostDto.thumbnailUrl(): String? = jetpackFeaturedMediaUrl?.let { normalizeImageUrl(it, forThumbnail = true) }
-        ?: embedded?.featuredMedia?.firstOrNull()?.sourceUrl?.let { normalizeImageUrl(it, forThumbnail = true) }
+    private fun PostDto.thumbnailUrl(): String? = jetpackFeaturedMediaUrl
+        ?: embedded?.featuredMedia?.firstOrNull()?.sourceUrl
         ?: extractImageUrlsFromHtml(content.rendered).firstOrNull()
 
     private fun PostDto.genreText(): String? {
@@ -284,8 +285,6 @@ abstract class FourKHD : KeiSource() {
                     .map { key -> imageElement.attr(key).trim() }
                     .firstOrNull { isImageUrl(it) }
             }
-            .map { normalizeImageUrl(it, forThumbnail = false) }
-            .filter { it.isNotBlank() }
 
         if (imageSources.isNotEmpty()) {
             return imageSources.distinctBy(::imageCanonicalKey)
@@ -294,8 +293,6 @@ abstract class FourKHD : KeiSource() {
         val anchorSources = root.select("a[href]")
             .map { it.attr("abs:href").trim() }
             .filter(::isImageUrl)
-            .map { normalizeImageUrl(it, forThumbnail = false) }
-            .filter { it.isNotBlank() }
 
         return anchorSources.distinctBy(::imageCanonicalKey)
     }
@@ -303,29 +300,6 @@ abstract class FourKHD : KeiSource() {
     private fun imageCanonicalKey(url: String): String {
         val parsed = url.toHttpUrlOrNull() ?: return url
         return parsed.newBuilder().query(null).build().toString()
-    }
-
-    private fun normalizeImageUrl(url: String, forThumbnail: Boolean = false): String {
-        val unescaped = url
-            .replace("\\/", "/")
-            .replace("&amp;", "&")
-            .trim()
-
-        val parsed = unescaped.toHttpUrlOrNull() ?: return unescaped
-        val host = parsed.host.lowercase(Locale.ENGLISH)
-
-        val isJetpackProxy = host.startsWith("i") && host.endsWith(".wp.com")
-        val rawPath = parsed.encodedPath.removePrefix("/")
-
-        if (!isJetpackProxy || !rawPath.startsWith("pic.4khd.com/")) {
-            return unescaped
-        }
-
-        val targetHost = if (forThumbnail) THUMBNAIL_CDN_HOST else PAGE_CDN_HOST
-        val mappedPath = rawPath.removePrefix("pic.4khd.com/")
-        val queryPart = parsed.encodedQuery?.let { "?$it" }.orEmpty()
-
-        return "https://$targetHost/$mappedPath$queryPart"
     }
 
     private fun String.htmlToText(): String = Jsoup.parse(this).text().trim()
@@ -345,9 +319,7 @@ abstract class FourKHD : KeiSource() {
         private val IMAGE_URL_REGEX = Regex("\\.(?:jpe?g|png|webp|gif|avif)(?:$|\\?)", RegexOption.IGNORE_CASE)
         private val SLUG_PATH_REGEX = Regex("/([^/]+)\\.html(?:/\\d+)?/?$")
         private val CONTENT_PATH_REGEX = Regex("^/content/", RegexOption.IGNORE_CASE)
-        private val DEEPLINK_HOSTS = setOf("zgmz.uuss.uk", "4khd.com")
-        private const val THUMBNAIL_CDN_HOST = "img.4khd.com"
-        private const val PAGE_CDN_HOST = "img.uuss.uk"
+        private val DEEPLINK_HOSTS = setOf("4khd.com", "www.4khd.com")
         private const val POST_ID_QUERY = "post_id"
     }
 }
