@@ -6,9 +6,8 @@ plugins {
 
 keiyoushi {
     name = "NHentai"
-    versionCode = 55
+    versionCode = 56
     contentWarning = ContentWarning.NSFW
-    libVersion = "1.6"
 
     source {
         lang = "en"
@@ -27,9 +26,8 @@ keiyoushi {
         baseUrl = "https://nhentai.net"
         id = 7309872737163460316L
     }
-}
 
-dependencies {
-    implementation(project(":lib:randomua"))
-    implementation(project(":core"))
+    deeplink {
+        path("/g/..*")
+    }
 }
